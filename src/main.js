@@ -11,6 +11,7 @@ export const TRACKS = [
       ['replication', 'Copying the code', 'Forks, polymerases, proofreading and the cost of errors'],
       ['transcription', 'Transcription', 'Promoters, polymerase, the bubble, the transcript'],
       ['gene', 'Anatomy of a gene', 'Exons, introns, UTRs, splicing and isoforms'],
+      ['rna', 'RNA in its own right', 'Folding, real tRNA and ribozyme structures, the RNA world'],
       ['code', 'The genetic code', 'Codons, frames, degeneracy, and reading an ORF'],
       ['translation', 'Translation', 'The ribosome as a two-site machine'],
       ['protein', 'Protein structure', 'Four levels, real coordinates, a hydrophobic core'],
@@ -23,9 +24,11 @@ export const TRACKS = [
     chapters: [
       ['regulation', 'Gene regulation', 'Transcription factors, motifs, enhancers, bursting'],
       ['epigenome', 'The epigenome', 'Methylation, histone marks, accessibility'],
+      ['development', 'Building a body', 'Morphogens, Hox genes, lineage trees, reprogramming'],
       ['genome3d', '3D genome', 'Loops, TADs, compartments and Hi-C maps'],
       ['variation', 'Variation', 'SNVs to structural variants, and what they do'],
-      ['population', 'Populations', 'Drift, selection, linkage, GWAS and heritability']
+      ['population', 'Populations', 'Drift, selection, linkage, GWAS and heritability'],
+      ['immune', 'Immune diversity', 'V(D)J recombination, antibodies, MHC and T-cell receptors']
     ]
   },
   {
@@ -43,7 +46,9 @@ export const TRACKS = [
     blurb: 'The machine-learning layer: structure, function, and emergence.',
     chapters: [
       ['ml', 'Learning from sequence', 'One-hot, convolutions, attention, training, honesty'],
+      ['languagemodels', 'Language models of life', 'Masked tokens, embeddings, ESM, zero-shot effects'],
       ['alphafold', 'AlphaFold', 'Coevolution, the Evoformer, structure module, pLDDT'],
+      ['proteindesign', 'Designing proteins', 'Hallucination, diffusion, inverse folding, binders'],
       ['alphagenome', 'AlphaGenome', 'A million bases in, function out, variants scored'],
       ['automata', 'Cellular automata', 'Rules, emergence, Turing patterns, morphogenesis'],
       ['grn', 'Regulatory networks', 'Switches, oscillators, attractors as cell types'],
@@ -123,7 +128,7 @@ async function renderHome(main, ctx) {
       el('h1', { html: 'Understand the <em>genome</em>, in three dimensions' }),
       el('p', {
         class: 'lede',
-        text: 'Twenty-five chapters that start with the chemistry of a base pair and end with the models — AlphaFold, AlphaGenome, regulatory networks — that now predict what a genome does. Every idea comes with something you can rotate, scrub and break.'
+        text: 'Thirty chapters that start with the chemistry of a base pair and end with the models — AlphaFold, AlphaGenome, regulatory networks — that now predict what a genome does. Every idea comes with something you can rotate, scrub and break.'
       }),
       el('div', { class: 'btn-row' },
         el('a', { class: 'btn primary', href: '#/dna' }, 'Begin with the double helix'),

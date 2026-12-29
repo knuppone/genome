@@ -2,6 +2,7 @@ import {
   el, fig, makeViewer, fitView, segmented, slider, canvas2d, quiz,
   label, mat, groundGrid, PAL, THREE
 } from '../kit.js';
+import { CHAPTERS } from '../main.js';
 
 /* ---------------------------------------------------------------------------
    A map of prediction tasks. Placement is a judgement call, deliberately
@@ -27,7 +28,12 @@ const TASKS = [
 ];
 
 const GLOSSARY = [
+  ['2′-OH', 'The hydroxyl on RNA\'s ribose that DNA lacks: it makes RNA reactive, less stable and able to catalyse.', 'rna'],
+  ['A-form helix', 'The wider, shorter duplex that double-stranded RNA adopts, with about 11 base pairs per turn.', 'rna'],
+  ['Affinity maturation', 'Rounds of somatic hypermutation and selection that improve an antibody\'s binding during an immune response.', 'immune'],
+  ['AID', 'The deaminase that mutates cytosines in antibody variable regions, driving somatic hypermutation.', 'immune'],
   ['Allele', 'One of the alternative sequences found at a given position in a population.', 'population'],
+  ['AlphaFold 3', 'A co-folding model whose diffusion module predicts proteins together with nucleic acids, ions and ligands.', 'proteindesign'],
   ['Alternative splicing', 'Joining different subsets of exons from one gene to make different mRNAs.', 'gene'],
   ['Antiparallel', 'The two strands of a duplex run in opposite 5′→3′ directions.', 'dna'],
   ['Assembly', 'Reconstructing a genome sequence from overlapping reads.', 'assembly'],
@@ -36,28 +42,39 @@ const GLOSSARY = [
   ['Base editor', 'A deaminase fused to a Cas9 nickase that converts one base to another without a double-strand break.', 'design'],
   ['Base pair', 'A hydrogen-bonded A–T or G–C unit holding the two strands together.', 'dna'],
   ['Bursting', 'Transcription happening in intermittent bursts rather than at a steady rate.', 'transcription'],
+  ['CDR', 'The complementarity-determining loops of an antibody that contact antigen; CDR3 is the most variable.', 'immune'],
   ['Cellular automaton', 'A grid of cells updated by a local rule, producing global pattern.', 'automata'],
   ['Chromatin', 'DNA together with the histones and other proteins packaging it.', 'packing'],
+  ['Co-folding model', 'A structure predictor that takes a whole complex — protein plus ligand or nucleic acid — as one input.', 'proteindesign'],
   ['Codon', 'Three bases specifying one amino acid or a stop.', 'code'],
   ['Compartment (A/B)', 'Megabase-scale active and inactive regions seen in Hi-C contact maps.', 'genome3d'],
   ['Coverage', 'The average number of reads overlapping each base of a genome.', 'assembly'],
   ['CpG island', 'A CG-dense region, usually at a promoter, usually unmethylated when active.', 'epigenome'],
   ['CRISPR–Cas9', 'An RNA-guided nuclease used to cut a chosen DNA address.', 'design'],
   ['CTCF', 'A DNA-binding protein whose oriented sites stall cohesin and bound loop domains.', 'genome3d'],
+  ['Diffusion model', 'A generative model that learns to denoise, used here to produce protein backbones from noise.', 'proteindesign'],
+  ['Embedding', 'The vector a language model assigns to a residue or a whole sequence, usable as a feature for other tasks.', 'languagemodels'],
   ['Enhancer', 'A regulatory element that raises transcription of a gene, sometimes from far away.', 'regulation'],
   ['Epigenetic mark', 'A chemical modification of DNA or histones that is heritable through cell division without changing sequence.', 'epigenome'],
   ['Evoformer', 'The AlphaFold 2 trunk that exchanges information between the alignment and the residue-pair representation.', 'alphafold'],
   ['Exon', 'A segment of a gene retained in the mature mRNA.', 'gene'],
   ['Frameshift', 'An indel not a multiple of three, which changes every codon downstream.', 'code'],
   ['GWAS', 'A scan of common variants for statistical association with a trait.', 'population'],
+  ['Hallucination (design)', 'Optimising a sequence until a structure predictor is confident about it — which can fool the predictor.', 'proteindesign'],
   ['Hi-C', 'A method measuring how often pairs of genomic loci are near each other in 3D.', 'genome3d'],
   ['Histone', 'A protein forming the spool that DNA wraps around in a nucleosome.', 'packing'],
+  ['Hox genes', 'Clustered transcription factors expressed in the order of their position along both the chromosome and the body axis.', 'development'],
   ['Indel', 'An insertion or deletion of a small number of bases.', 'variation'],
   ['Intron', 'A segment transcribed but spliced out before translation.', 'gene'],
+  ['Inverse folding', 'Predicting a sequence that will fold to a given backbone; ProteinMPNN is the standard learned model.', 'proteindesign'],
+  ['Lateral inhibition', 'A Notch–Delta rule in which a cell adopting a fate stops its neighbours from doing the same.', 'development'],
   ['Linkage disequilibrium', 'Correlation between nearby variants caused by shared ancestry and limited recombination.', 'population'],
   ['Loop extrusion', 'Cohesin pulling DNA through itself to form a loop until it meets a boundary.', 'genome3d'],
-  ['MSA', 'A multiple sequence alignment of homologous sequences across species.', 'alphafold'],
+  ['Masked language modelling', 'Hiding tokens in a sequence and training a model to predict them from context, with no labels.', 'languagemodels'],
+  ['MHC', 'The cell-surface groove that presents a short peptide to a T-cell receptor; the most polymorphic human locus.', 'immune'],
+  ['Morphogen', 'A diffusible signal whose concentration gradient is read as positional information by thresholds.', 'development'],
   ['Motif', 'A short sequence pattern recognised by a protein, described probabilistically.', 'regulation'],
+  ['MSA', 'A multiple sequence alignment of homologous sequences across species.', 'alphafold'],
   ['Nucleosome', 'About 147 bp of DNA wrapped around a histone octamer.', 'packing'],
   ['Okazaki fragment', 'A short piece synthesised discontinuously on the lagging strand.', 'replication'],
   ['One-hot encoding', 'Representing each base as a 4-element indicator vector for a model.', 'ml'],
@@ -66,18 +83,26 @@ const GLOSSARY = [
   ['pLDDT', 'AlphaFold\'s per-residue confidence estimate, which also flags disorder.', 'alphafold'],
   ['Polygenic score', 'A weighted sum of trait-associated alleles across the genome.', 'population'],
   ['Promoter', 'The region where transcription machinery assembles at a gene\'s start.', 'transcription'],
+  ['Pseudoknot', 'A base-paired RNA structure in which a loop pairs with sequence outside its own stem.', 'rna'],
   ['Pseudotime', 'An ordering of single cells along an inferred trajectory of change.', 'singlecell'],
   ['Read', 'One contiguous sequence produced by a sequencing instrument.', 'sequencing'],
   ['Receptive field', 'How much input sequence a given unit of a network can see.', 'ml'],
+  ['Reprogramming', 'Returning a differentiated cell to pluripotency, classically with Oct4, Sox2, Klf4 and c-Myc.', 'development'],
   ['Ribosome', 'The RNA–protein machine that translates mRNA into protein.', 'translation'],
+  ['Riboswitch', 'An mRNA element that binds a small molecule and changes its own gene\'s expression, with no protein involved.', 'rna'],
+  ['Ribozyme', 'An RNA that catalyses a chemical reaction; the ribosome\'s peptidyl transferase centre is one.', 'rna'],
   ['RNA-seq', 'Sequencing cDNA from RNA to measure transcript abundance.', 'expression'],
+  ['Somatic hypermutation', 'Targeted mutation of antibody variable regions at far above the background mutation rate.', 'immune'],
   ['Splice site', 'The conserved sequence at an intron boundary used by the spliceosome.', 'gene'],
   ['Structural variant', 'A large change: deletion, duplication, inversion or translocation.', 'variation'],
   ['TAD', 'A topologically associating domain: a region of elevated self-contact.', 'genome3d'],
   ['Transcription factor', 'A protein that binds DNA and changes transcription of nearby genes.', 'regulation'],
   ['UMI', 'A random barcode marking an original molecule so PCR duplicates can be collapsed.', 'singlecell'],
   ['UTR', 'Untranslated region at either end of an mRNA, carrying regulatory signals.', 'gene'],
-  ['Variant of uncertain significance', 'A variant seen in a patient that current evidence cannot classify.', 'variation']
+  ['V(D)J recombination', 'The RAG-mediated cutting and rejoining of gene segments that builds each lymphocyte\'s receptor.', 'immune'],
+  ['Variant of uncertain significance', 'A variant seen in a patient that current evidence cannot classify.', 'variation'],
+  ['Wobble pair', 'A non-Watson–Crick pair, most often G·U, that is common and structurally important in folded RNA.', 'rna'],
+  ['Zero-shot variant effect', 'Scoring a mutation by a language model\'s likelihood ratio, without any experimental training data.', 'languagemodels'],
 ];
 
 export default {
@@ -305,22 +330,13 @@ export default {
     const w5 = el('div', { class: 'wrap' });
     s5.append(w5);
     w5.append(el('div', { class: 'prose' }, el('h2', { text: 'Glossary' }),
-      el('p', { text: 'Every term used across the twenty-five chapters, with the chapter where it is explained properly.' })));
+      el('p', { text: 'Every term used across the thirty chapters, with the chapter where it is explained properly.' })));
     const filterInput = el('input', { type: 'text', placeholder: 'Filter terms…', 'aria-label': 'Filter glossary' });
     w5.append(el('div', { style: 'max-width:420px;margin:18px 0 6px' }, filterInput));
     const tbody = el('tbody');
     const count = el('p', { class: 'fig-note', style: 'padding-left:0;border:0' });
-    const chapterTitle = {
-      dna: 'The double helix', packing: 'Packing a genome', replication: 'Copying the code',
-      transcription: 'Transcription', gene: 'Anatomy of a gene', code: 'The genetic code',
-      translation: 'Translation', protein: 'Protein structure', cell: 'The cell around it',
-      regulation: 'Gene regulation', epigenome: 'The epigenome', genome3d: '3D genome',
-      variation: 'Variation', population: 'Populations', sequencing: 'Reading DNA',
-      assembly: 'Reads to genomes', expression: 'Measuring expression', singlecell: 'Single cells',
-      ml: 'Learning from sequence', alphafold: 'AlphaFold', alphagenome: 'AlphaGenome',
-      automata: 'Cellular automata', grn: 'Regulatory networks', design: 'Editing and design',
-      frontier: 'Open problems'
-    };
+    /* titles come from the registry, so the glossary cannot drift from the nav */
+    const chapterTitle = Object.fromEntries(CHAPTERS.map(c => [c.id, c.title]));
     function paint(q = '') {
       const needle = q.trim().toLowerCase();
       tbody.innerHTML = '';

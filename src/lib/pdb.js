@@ -7,6 +7,17 @@ export const AA3to1 = {
   ILE: 'I', LEU: 'L', LYS: 'K', MET: 'M', PHE: 'F', PRO: 'P', SER: 'S', THR: 'T', TRP: 'W',
   TYR: 'Y', VAL: 'V', MSE: 'M', SEC: 'U', HSD: 'H', HSE: 'H'
 };
+/* nucleotides: RNA (A/U/G/C) and DNA (DA/DT/DG/DC), plus modified bases seen in tRNA */
+export const NUC = {
+  A: 'A', U: 'U', G: 'G', C: 'C', I: 'I',
+  DA: 'A', DT: 'T', DG: 'G', DC: 'C', DU: 'U',
+  '1MA': 'A', '2MG': 'G', 'M2G': 'G', '7MG': 'G', 'OMG': 'G', 'OMC': 'C',
+  '5MC': 'C', '5MU': 'T', 'H2U': 'U', 'PSU': 'U', 'YG': 'G', 'YYG': 'G', '4SU': 'U', '1MG': 'G',
+  'CCC': 'C'
+};
+/* Deliberately absent: GTP, ATP and the other free nucleoside triphosphates. They are
+   genuine 5'-terminal residues in a few transcripts (2GDI) but free ligands far more often,
+   so mapping the name globally would pull cofactors into chains that do not contain them. */
 const ELEM_COLOR = { C: 0x9fb3c2, N: 0x5b8dff, O: 0xff5a6a, S: 0xffd24a, P: 0xffa23a, H: 0xdddddd };
 const VDW = { C: 1.7, N: 1.55, O: 1.52, S: 1.8, P: 1.8, H: 1.1 };
 
@@ -21,14 +32,16 @@ export function parsePDB(text) {
     else if (rec === 'HEADER') header = line.slice(10, 50).trim();
     else if (rec === 'HELIX ') helices.push({ chain: line[19], start: +line.slice(21, 25), end: +line.slice(33, 37) });
     else if (rec === 'SHEET ') sheets.push({ chain: line[21], start: +line.slice(22, 26), end: +line.slice(33, 37) });
-    else if (rec === 'ATOM  ') {
+    else if (rec === 'ATOM  ' || rec === 'HETATM') {
       const alt = line[16];
       if (alt !== ' ' && alt !== 'A') continue;
       const resName = line.slice(17, 20).trim();
-      const aa1 = AA3to1[resName];
+      const nt = NUC[resName];
+      const aa1 = AA3to1[resName] || nt;
       if (!aa1) continue;
       const chainId = line[21] || 'A';
       const resSeq = +line.slice(22, 26);
+      const iCode = line[26] === ' ' ? '' : (line[26] || '');
       const name = line.slice(12, 16).trim();
       const pos = new THREE.Vector3(+line.slice(30, 38), +line.slice(38, 46), +line.slice(46, 54));
       const b = parseFloat(line.slice(60, 66)) || 0;
@@ -36,8 +49,9 @@ export function parsePDB(text) {
       if (!chains.has(chainId)) chains.set(chainId, []);
       const list = chains.get(chainId);
       let res = list[list.length - 1];
-      if (!res || res.resSeq !== resSeq) {
-        res = { resSeq, resName, aa1, chain: chainId, atoms: {}, list: [], ss: 'C', idx: list.length };
+      if (!res || res.resSeq !== resSeq || res.iCode !== iCode) {
+        // insertion codes (Kabat 100, 100A, 100B…) are distinct residues, not one
+        res = { resSeq, iCode, resName, aa1, chain: chainId, atoms: {}, list: [], ss: 'C', idx: list.length, nt: !!nt };
         list.push(res);
       }
       res.atoms[name] = pos;
@@ -45,13 +59,21 @@ export function parsePDB(text) {
       if (name === 'CA') res.b = b;
     }
   }
-  const out = { title: title.trim(), header, chains: {}, order: [] };
+  const out = { title: title.trim(), header, chains: {}, order: [], na: {}, naOrder: [] };
   for (const [id, list] of chains) {
-    const resList = list.filter(r => r.atoms.CA);
-    if (!resList.length) continue;
-    assignSS(resList, helices.filter(h => h.chain === id), sheets.filter(s => s.chain === id));
-    out.chains[id] = resList;
-    out.order.push(id);
+    const resList = list.filter(r => r.atoms.CA && !r.nt);
+    const ntList = list.filter(r => r.nt && (r.atoms["C4'"] || r.atoms.P));
+    if (resList.length) {
+      assignSS(resList, helices.filter(h => h.chain === id), sheets.filter(s => s.chain === id));
+      resList.forEach((r, i) => { r.idx = i; });
+      out.chains[id] = resList;
+      out.order.push(id);
+    }
+    if (ntList.length) {
+      ntList.forEach((r, i) => { r.idx = i; });
+      out.na[id] = ntList;
+      out.naOrder.push(id);
+    }
   }
   return out;
 }
@@ -226,6 +248,157 @@ export function atomSpheres(res, { mode = 'ball', scale = 1, colorFn, sideChains
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   mesh.userData.atoms = atoms;
   return mesh;
+}
+
+/* ---------- nucleic acids ---------- */
+export const NUC_COLOR = { A: '#35c46a', T: '#ff4d5e', U: '#c678ff', C: '#3d8bff', G: '#ffb02e', I: '#9fb3c2' };
+const RING = ['N1', 'C2', 'N3', 'C4', 'C5', 'C6', 'N7', 'C8', 'N9'];
+
+/* geometry of one nucleotide's base: ring centroid, plane normal, and the C1' anchor */
+export function baseFrame(r) {
+  const c1 = r.atoms["C1'"];
+  const ring = RING.map(n => r.atoms[n]).filter(Boolean);
+  if (!c1 || ring.length < 3) return null;
+  const centroid = new THREE.Vector3();
+  ring.forEach(p => centroid.add(p));
+  centroid.divideScalar(ring.length);
+  // plane normal by Newell's method over the ring atoms (robust to atom order)
+  const nrm = new THREE.Vector3();
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    nrm.x += (a.y - b.y) * (a.z + b.z);
+    nrm.y += (a.z - b.z) * (a.x + b.x);
+    nrm.z += (a.x - b.x) * (a.y + b.y);
+  }
+  if (nrm.lengthSq() < 1e-9) return null;
+  nrm.normalize();
+  return { c1, centroid, normal: nrm };
+}
+
+export function naCenterOf(res) {
+  const c = new THREE.Vector3();
+  let k = 0;
+  res.forEach(r => { const p = r.atoms["C4'"] || r.atoms.P; if (p) { c.add(p); k++; } });
+  return c.divideScalar(k || 1);
+}
+export function naRadiusOf(res, center) {
+  return res.reduce((m, r) => {
+    const p = r.atoms["C4'"] || r.atoms.P;
+    return p ? Math.max(m, p.distanceTo(center)) : m;
+  }, 0);
+}
+
+/* cartoon for RNA/DNA: a tube through the sugar-phosphate backbone plus a flat slab per base.
+   colorFn(r, i, n) overrides the per-base palette. */
+export function nucleicCartoon(res, { colorFn, radius = 0.6, scale = 1, bases = true, slabWidth = 2.6 } = {}) {
+  const g = new THREE.Group();
+  const col = new THREE.Color();
+  const colorOf = (r, i) => colorFn ? colorFn(r, i, res.length) : col.set(NUC_COLOR[r.aa1] || '#9fb3c2').clone();
+
+  // backbone: smooth tube through C4' (falls back to P), split at chain breaks
+  const runs = [];
+  let run = [];
+  for (let i = 0; i < res.length; i++) {
+    const p = res[i].atoms["C4'"] || res[i].atoms.P;
+    if (!p) { if (run.length) runs.push(run); run = []; continue; }
+    const prev = run[run.length - 1];
+    if (prev && prev.p.distanceTo(p) > 9) { runs.push(run); run = []; }
+    run.push({ p, r: res[i], i });
+  }
+  if (run.length) runs.push(run);
+
+  for (const r0 of runs) {
+    if (r0.length < 2) continue;
+    const curve = new THREE.CatmullRomCurve3(r0.map(x => x.p.clone().multiplyScalar(scale)));
+    const segs = Math.max(8, r0.length * 6);
+    const geo = new THREE.TubeGeometry(curve, segs, radius * scale, 8, false);
+    // colour each ring of the tube by the nearest nucleotide
+    const pos = geo.attributes.position;
+    const cols = new Float32Array(pos.count * 3);
+    const ringCount = segs + 1, perRing = pos.count / ringCount;
+    for (let s = 0; s < ringCount; s++) {
+      const x = r0[Math.min(r0.length - 1, Math.round((s / segs) * (r0.length - 1)))];
+      const c = colorOf(x.r, x.i);
+      for (let k = 0; k < perRing; k++) {
+        const o = (s * perRing + k) * 3;
+        cols[o] = c.r; cols[o + 1] = c.g; cols[o + 2] = c.b;
+      }
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.1 })));
+  }
+
+  if (!bases) return g;
+  const slabGeo = new THREE.BoxGeometry(1, 1, 1);
+  const stemGeo = new THREE.CylinderGeometry(0.16, 0.16, 1, 6, 1);
+  for (let i = 0; i < res.length; i++) {
+    const r = res[i];
+    const f = baseFrame(r);
+    if (!f) continue;
+    const c = colorOf(r, i);
+    const matl = new THREE.MeshStandardMaterial({ color: c, roughness: 0.4, metalness: 0.08 });
+    const axis = new THREE.Vector3().subVectors(f.centroid, f.c1);
+    const len = axis.length();
+    axis.normalize();
+    const side = new THREE.Vector3().crossVectors(f.normal, axis).normalize();
+    const basis = new THREE.Matrix4().makeBasis(axis, side, f.normal);
+    const slab = new THREE.Mesh(slabGeo, matl);
+    slab.scale.set(len * 1.9 * scale, slabWidth * scale, 0.45 * scale);
+    slab.quaternion.setFromRotationMatrix(basis);
+    slab.position.copy(f.c1).add(f.centroid).multiplyScalar(0.5 * scale)
+      .addScaledVector(axis, len * 0.42 * scale);
+    slab.userData.res = r;
+    g.add(slab);
+    // short stem from the sugar to the slab
+    const anchor = r.atoms["C4'"] || r.atoms.P;
+    if (anchor) {
+      const a = anchor.clone().multiplyScalar(scale);
+      const b = f.c1.clone().multiplyScalar(scale);
+      const dir = new THREE.Vector3().subVectors(b, a);
+      const stem = new THREE.Mesh(stemGeo, matl);
+      stem.scale.set(scale, dir.length() || 0.01, scale);
+      stem.position.copy(a).add(b).multiplyScalar(0.5);
+      stem.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      g.add(stem);
+    }
+  }
+  return g;
+}
+
+/* Watson–Crick-ish pairing: the pairing ring nitrogens (N1 of a purine, N3 of a pyrimidine)
+   within `cutoff` Å with the two bases roughly coplanar. Pass residues from several chains
+   concatenated to find pairs across strands of a duplex.
+   Returns [{a, b, pair, kind}] with kind 'WC' for A·U / A·T / G·C and 'other' for the rest. */
+export function basePairs(res, { cutoff = 3.4 } = {}) {
+  const frames = res.map(r => baseFrame(r));
+  const key = r => (r.aa1 === 'A' || r.aa1 === 'G' || r.aa1 === 'I') ? 'N1' : 'N3';
+  const out = [];
+  for (let i = 0; i < res.length; i++) {
+    const fi = frames[i], ai = res[i].atoms[key(res[i])];
+    if (!fi || !ai) continue;
+    for (let j = i + 1; j < res.length; j++) {
+      // neighbours in the same strand cannot pair with each other
+      if (res[j].chain === res[i].chain && j - i < 2) continue;
+      const fj = frames[j], aj = res[j].atoms[key(res[j])];
+      if (!fj || !aj) continue;
+      if (ai.distanceTo(aj) > cutoff) continue;
+      if (Math.abs(fi.normal.dot(fj.normal)) < 0.7) continue; // bases must be roughly coplanar
+      const pair = [res[i].aa1, res[j].aa1].sort().join('');
+      const wc = pair === 'AU' || pair === 'AT' || pair === 'CG';
+      out.push({ a: i, b: j, kind: wc ? 'WC' : 'other', pair, d: ai.distanceTo(aj) });
+    }
+  }
+  // one partner per base: take the closest, Watson–Crick first
+  out.sort((x, y) => (x.kind === y.kind ? x.d - y.d : x.kind === 'WC' ? -1 : 1));
+  const taken = new Set();
+  const kept = [];
+  for (const q of out) {
+    if (taken.has(q.a) || taken.has(q.b)) continue;
+    taken.add(q.a); taken.add(q.b);
+    kept.push(q);
+  }
+  kept.sort((x, y) => x.a - y.a || x.b - y.b);
+  return kept;
 }
 
 /* contact map: |CA_i − CA_j| < cutoff (Å) */

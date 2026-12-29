@@ -2,7 +2,10 @@ import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout, canvas2d, quiz,
   PAL, THREE, rng
 } from '../kit.js';
-import { loadStructure, contactMap, trace, ribbon, centerOf, radiusOf, COLOR_MODES } from '../lib/pdb.js';
+import {
+  loadStructure, contactMap, trace, ribbon, centerOf, radiusOf, COLOR_MODES,
+  nucleicCartoon, basePairs
+} from '../lib/pdb.js';
 
 export default {
   title: 'AlphaFold',
@@ -478,6 +481,89 @@ export default {
         el('h4', { text: 'What a prediction is not' }),
         el('p', { html: 'It is one static conformation of a molecule that moves. AlphaFold2 does not model ligands, metals, cofactors, post-translational modifications or the membrane, it has no concept of concentration or pH, and it will happily return a confident structure for a sequence that would never fold in a cell. It is also, despite frequent misuse, <strong>not</strong> a reliable predictor of the effect of a point mutation: the network was trained to recover the native fold, so it tends to return the native fold regardless. Variant effect needs a model trained for that question — AlphaMissense, for instance, which is built on AlphaFold but trained differently.' })));
 
+
+    /* ===================== 4b. AlphaFold 3 ============================= */
+    const s4b = el('section', { class: 'band', style: 'padding-top:0' });
+    const w4b = el('div', { class: 'wrap' });
+    s4b.append(w4b);
+    w4b.append(el('div', { class: 'prose' },
+      el('h2', { text: 'AlphaFold 3: the same question, a different answer' }),
+      el('p', { html: 'AlphaFold2 was built around the assumption that the thing being folded is a protein chain. Everything else in a biological structure — the DNA it binds, the zinc that holds its fingers together, the drug in its pocket, the phosphate on its serine — had to be handled by a separate tool or not at all. <strong>AlphaFold 3</strong> (2024) dropped that assumption, and the architecture changed in two places to allow it.' }),
+      el('p', { html: 'First, the MSA stack shrank. Where AlphaFold2 spent 48 Evoformer blocks shuttling information between the alignment and the pair representation, AlphaFold 3 runs a much smaller MSA module and then hands the work to a <strong>pairformer</strong>: the same triangle updates and pair attention, but on the pair and single representations alone. Less of the computation is spent on evolution, which is necessary when half the input — a ligand, an ion — has no alignment to speak of.' }),
+      el('p', { html: 'Second, the structure module was replaced outright by a <strong>diffusion head</strong> that generates raw atom coordinates. No residue frames, no Invariant Point Attention, no torsion angles, and no separate stereochemistry machinery: the model learns bond geometry from data, which is what lets the same output head emit a protein backbone, a nucleotide and a small molecule without special-casing any of them. Accuracy on protein–ligand and protein–nucleic-acid complexes improved substantially over the specialised docking tools of the time. Antibody–antigen interfaces improved markedly over AlphaFold-Multimer as well, but they are still the weakest category, and how well they come out depends strongly on how many random seeds you are willing to sample.' }),
+      el('p', { html: 'The costs come from the same choice. A generative head can produce confident-looking spurious order in genuinely disordered regions, and because nothing enforces physics there is no guarantee of clean stereochemistry — AlphaFold2\'s frame-based module got both for free. Ranking is by the model\'s own confidence, which is not affinity: a confident ligand pose is a plausible geometry, not a measured binding constant. The practical advice that came with it is to sample multiple seeds and read confidence per interface rather than overall. The initial release, in May 2024, was a rate-limited web server with no weights released at all and no commercial use permitted; code and weights followed that November, for non-commercial academic use on request. <strong>Boltz-1</strong>, <strong>Boltz-2</strong> and <strong>Chai-1</strong> are open-weight models in the same family. <a href="#/proteindesign">Designing proteins</a> picks up what co-folding means when you are the one generating the molecule.' })));
+
+    const fAF3 = fig({
+      title: 'The kind of complex AlphaFold2 could not take as input',
+      hint: 'orbit · recolour · hide the DNA',
+      legend: [['#2ee6c2', 'protein'], ['#ff4fa3', 'residues touching the DNA'],
+      ['#35c46a', 'A'], ['#ff4d5e', 'T'], ['#3d8bff', 'C'], ['#ffb02e', 'G']],
+      note: 'Zif268, a three-finger Cys2His2 zinc-finger protein bound to its DNA site (PDB 1AAY). Protein drawn as a cartoon from the Cα trace, DNA as a backbone tube with one slab per base. Interface residues are those with any atom within 4 Å of any DNA atom, computed from the coordinates. Base pairs are called geometrically (N1–N3 within 3.4 Å, bases roughly coplanar), so the count can come out one short of the nominal length of the site when an end pair frays. The three zinc ions are genuinely present in the structure but were stripped from the trimmed file shipped here, so they are not drawn — they would be part of an AlphaFold 3 input. Finger boundaries are drawn as equal thirds of the chain, which is approximate.'
+    });
+    w4b.append(fAF3.root);
+
+    let zifMode = 'chain', zifDNA = true;
+    let zifGroup = null, zifStruct = null, zifStats = null;
+    const zifOut = readout('loading…');
+    fAF3.stage.append(el('div', { class: 'overlay' }, zifOut));
+
+    const zifView = makeViewer(ctx, fAF3.stage, {
+      camera: [0, 0, 90], minDistance: 12, maxDistance: 400, autoRotate: true, autoRotateSpeed: 0.45,
+      async build(api) { await drawZif(api); }
+    });
+
+    async function drawZif(api) {
+      if (!api) return;
+      zifStruct = await loadStructure('1AAY');
+      const prot = zifStruct.order.flatMap(id => zifStruct.chains[id]);
+      const dna = zifStruct.naOrder.flatMap(id => zifStruct.na[id]);
+      if (!zifStats) {
+        const dnaAtoms = dna.flatMap(r => r.list.map(a => a.pos));
+        const contact = new Set();
+        prot.forEach(r => {
+          for (const a of r.list) {
+            for (const d of dnaAtoms) if (a.pos.distanceToSquared(d) < 16) { contact.add(r); return; }
+          }
+        });
+        zifStats = { contact, pairs: basePairs(dna).filter(p => p.kind === 'WC').length };
+      }
+      if (zifGroup) { api.scene.remove(zifGroup); dispose(zifGroup); }
+      const all = [...prot.map(r => r.atoms.CA), ...dna.map(r => r.atoms["C4'"] || r.atoms.P)].filter(Boolean);
+      const c = new THREE.Vector3();
+      all.forEach(p => c.add(p));
+      c.divideScalar(all.length || 1);
+      const g = new THREE.Group();
+      const FING = ['#2ee6c2', '#7aa2ff', '#c678ff'];
+      zifStruct.order.forEach(id => {
+        const res = zifStruct.chains[id];
+        const colorFn = (r, i, n) => {
+          if (zifMode === 'finger') return new THREE.Color(FING[Math.min(2, Math.floor(3 * i / n))]);
+          if (zifMode === 'contact') return new THREE.Color(zifStats.contact.has(r) ? '#ff4fa3' : '#4a5a68');
+          return new THREE.Color('#2ee6c2');
+        };
+        g.add(ribbon(res, { colorFn }));
+      });
+      if (zifDNA) zifStruct.naOrder.forEach(id => g.add(nucleicCartoon(zifStruct.na[id], { radius: 0.62 })));
+      g.position.sub(c);
+      api.scene.add(g);
+      zifGroup = g;
+      const rad = all.reduce((m, p) => Math.max(m, p.distanceTo(c)), 0);
+      fitView(api, rad * 2.1, rad * 2.1);
+      zifOut.set(
+        `${prot.length} protein residues · ${dna.length} nucleotides in ${zifStruct.naOrder.length} strands\n` +
+        `${zifStats.pairs} Watson–Crick base pairs found in the duplex\n` +
+        `${zifStats.contact.size} residues within 4 Å of the DNA  (${(100 * zifStats.contact.size / prot.length).toFixed(0)}% of the chain)`);
+    }
+
+    fAF3.controls.append(
+      segmented({
+        label: 'Colour protein by', value: 'chain',
+        options: [['chain', 'Chain'], ['finger', 'Finger (approx.)'], ['contact', 'DNA contact']],
+        onchange: v => { zifMode = v; drawZif(zifView.api); }
+      }),
+      el('div', { class: 'ctl' }, el('span', { class: 'lab', text: 'Partner' }),
+        toggle({ label: 'Show DNA', value: true, onchange: v => { zifDNA = v; drawZif(zifView.api); } })));
+
     const s5 = el('section', { class: 'band', style: 'padding-top:0' });
     const w5 = el('div', { class: 'wrap' });
     s5.append(w5);
@@ -526,7 +612,7 @@ export default {
       }
     ])));
 
-    root.append(s1, s2, s3, s4, s5, s6);
+    root.append(s1, s2, s3, s4, s4b, s5, s6);
   }
 };
 
