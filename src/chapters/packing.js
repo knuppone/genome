@@ -1,6 +1,6 @@
 import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, readout, canvas2d, quiz,
-  mat, label, rng, PAL, THREE
+  mat, label, rng, showcase, contactShadow, PAL, THREE
 } from '../kit.js';
 import { buildHelix } from '../lib/helix.js';
 
@@ -9,6 +9,88 @@ import { buildHelix } from '../lib/helix.js';
    except in the "bare duplex" level, where the shared helix builder uses
    its own scale (1 unit ≈ 3 Å) and the group is scaled to match.
 --------------------------------------------------------------------------- */
+
+/* ---------------------------------------------------------------------------
+   Opening showcase: the nucleus, cut open.
+
+   Every chromosome is a self-avoiding walk confined to its own territory, with
+   territory volume scaled to that chromosome's real length in megabases. It is a
+   model, not data — but the thing it is showing (that chromosomes occupy separate
+   territories rather than mixing) is one of the firmest results in nuclear biology.
+--------------------------------------------------------------------------- */
+
+/* Mb per chromosome, GRCh38, chromosomes 1–22 then X. */
+const CHR_MB = [248, 242, 198, 190, 181, 171, 159, 145, 138, 134, 135, 133,
+  114, 107, 102, 90, 83, 80, 59, 64, 47, 51, 156];
+
+const TERRITORY_COL = [
+  '#2ee6c2', '#7aa2ff', '#ff4fa3', '#ffb02e', '#c678ff', '#35c46a', '#ff7a5e',
+  '#4fd8e8', '#b4d33a', '#ff5e8f', '#6fb5ff', '#f0a6ff', '#59e0a8', '#ffd166',
+  '#8f7aff', '#ff9ec4', '#3fc9a7', '#9ec9ff', '#e86ab0', '#ffc48a', '#7ee0c4',
+  '#a88bff', '#5fb0ff'
+];
+
+/* Lay the territories out with a Fibonacci sphere so they are evenly spread,
+   then pull the gene-poor big ones outward: large, gene-poor chromosomes really
+   do sit nearer the nuclear periphery, small gene-rich ones nearer the middle. */
+function territorySites(THREE, R) {
+  const n = CHR_MB.length;
+  const gold = Math.PI * (3 - Math.sqrt(5));
+  const maxMb = Math.max(...CHR_MB);
+  return CHR_MB.map((mb, i) => {
+    const y = 1 - (i / (n - 1)) * 2;
+    const rad = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = gold * i;
+    const dir = new THREE.Vector3(Math.cos(th) * rad, y, Math.sin(th) * rad);
+    const peripheral = 0.34 + 0.30 * (mb / maxMb);     // big → further out
+    return {
+      i, mb,
+      centre: dir.multiplyScalar(R * peripheral),
+      radius: R * (0.17 + 0.13 * (mb / maxMb)),
+      color: TERRITORY_COL[i % TERRITORY_COL.length]
+    };
+  });
+}
+
+/* A confined random walk: each step is nudged back toward the territory centre,
+   which is what keeps the chain compact instead of diffusing away. */
+function territoryWalk(THREE, site, rnd, steps) {
+  const pts = [];
+  const p = site.centre.clone();
+  const dir = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize();
+  const step = site.radius * 0.33;
+  for (let i = 0; i < steps; i++) {
+    dir.x += (rnd() - 0.5) * 1.5;
+    dir.y += (rnd() - 0.5) * 1.5;
+    dir.z += (rnd() - 0.5) * 1.5;
+    const out = p.clone().sub(site.centre);
+    const d = out.length();
+    if (d > site.radius * 0.72) dir.addScaledVector(out.normalize(), -(d / site.radius) * 1.9);
+    dir.normalize();
+    p.addScaledVector(dir, step);
+    pts.push(p.clone());
+  }
+  return pts;
+}
+
+/* The envelope: a bowl, so the reader is looking into the nucleus rather than at it.
+   The pores are a texture rather than geometry — at this scale they read the same
+   and cost nothing. */
+function envelopeTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 1024; cv.height = 512;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#aeb8c2'; c.fillRect(0, 0, 1024, 512);
+  c.fillStyle = '#1b2028';
+  for (let i = 0; i < 520; i++) {
+    const x = Math.random() * 1024, y = Math.random() * 512;
+    const r = 3.4 + Math.random() * 1.6;
+    c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 
 const HIST = { H3: 0x7aa2ff, H4: 0x5fd3a6, H2A: 0xff4fa3, H2B: 0xffb02e };
 const DNA_C = 0x2ee6c2;
@@ -123,6 +205,113 @@ export default {
   ],
 
   async render(root, ctx) {
+
+    /* ===================== 0. showcase: the nucleus ====================== */
+    {
+      const R = 30;
+      const sites = territorySites(THREE, R);
+      const groups = [];
+      let envTexture = null;
+      let chrom = null;
+      /* the scene turns slowly, so a pin anchored to a fixed local point has to be
+         pushed through the group's world matrix or the label drifts off its subject */
+      const atSite = i => () => chrom ? chrom.localToWorld(sites[i].centre.clone()) : sites[i].centre;
+      const between = (a, b) => () => chrom
+        ? chrom.localToWorld(sites[a].centre.clone().lerp(sites[b].centre, 0.5))
+        : sites[a].centre;
+
+      const sc = showcase(ctx, {
+        kicker: 'Where all of this ends up',
+        title: 'Two metres of DNA, folded into a sphere six microns across',
+        lede: 'Before the levels of packing, the result. This is a nucleus cut open: every chromosome is a separate chain, confined to its own patch of space. Scroll to move through it.',
+        viewer: {
+          camera: [0, 22, 84], target: [0, -2, 0], envTint: 'cool',
+          dof: { aperture: 0.00042, maxblur: 0.0038 }, bloom: { strength: 0.22, threshold: 1.2 },
+          minDistance: 24, maxDistance: 220,
+          build(api) {
+            const rnd = rng(90210);
+
+            /* chromosomes */
+            chrom = new THREE.Group();
+            sites.forEach(site => {
+              const steps = Math.round(26 + site.mb / 9);
+              const pts = territoryWalk(THREE, site, rnd, steps);
+              const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+              const geo = new THREE.TubeGeometry(curve, steps * 7, R * 0.019, 7, false);
+              const m = new THREE.Mesh(geo, mat(site.color, { rough: 0.33, metal: 0.04, physical: true, clearcoat: 0.55 }));
+              m.userData.site = site;
+              chrom.add(m);
+              groups.push(m);
+            });
+            api.scene.add(chrom);
+
+            /* the envelope, opened toward the camera */
+            envTexture = envelopeTexture();
+            const shell = new THREE.Mesh(
+              // the lower part of a sphere: a bowl open toward the viewer, so the
+              // chromosomes inside it are the subject and the envelope is the frame
+              // a sphere with a quarter wedge taken out of the front and the crown
+              // removed. three's phi runs from -X at 0 through +Z at a half turn, so a
+              // gap centred on the camera means starting the surface three quarters round.
+              new THREE.SphereGeometry(R * 1.15, 96, 64, Math.PI * 0.75, Math.PI * 1.5, Math.PI * 0.18, Math.PI * 0.82),
+              new THREE.MeshPhysicalMaterial({
+                color: 0x5c6773, map: envTexture, roughness: 0.62, metalness: 0.05,
+                clearcoat: 0.3, clearcoatRoughness: 0.55, envMapIntensity: 0.5,
+                side: THREE.DoubleSide
+              })
+            );
+            shell.position.y = 0;
+            shell.rotation.set(0, 0, 0.06);
+            shell.userData.noShadow = true;
+            api.scene.add(shell);
+
+            const sh = contactShadow(R * 2.0, { opacity: 0.45 });
+            sh.position.y = -R * 1.3;
+            api.scene.add(sh);
+            fitView(api, R * 2.5, R * 2.5, 1.0);
+          }
+        },
+        steps: [
+          {
+            title: 'One chain per chromosome',
+            body: 'Twenty-three chains here, one per human chromosome, each drawn with a volume proportional to its real length in megabases. Chromosome 1 is about 248 Mb; chromosome 21 about 47 Mb. In a diploid cell there are two of each.',
+            camera: [0, 22, 84], target: [0, -2, 0],
+            pins: () => [
+              { at: atSite(0), label: 'Chromosome 1', detail: '248 Mb · ~8% of the genome', tone: '1' },
+              { at: atSite(20), label: 'Chromosome 21', detail: '47 Mb · the smallest', tone: '4' }
+            ]
+          },
+          {
+            title: 'They do not mix',
+            body: 'Chromosomes are not a tangle. Each occupies its own <strong>territory</strong> — a roughly convex patch of nuclear volume that overlaps its neighbours only at the edges. Paint two chromosomes in different colours in a real nucleus and you see exactly this: two blobs, touching but distinct.',
+            camera: [40, 22, 70], target: [0, -2, 0],
+            pins: () => [
+              { at: atSite(4), label: 'A territory', detail: 'one chromosome, one patch', tone: '3' },
+              { at: between(4, 11), label: 'The interface', detail: 'where neighbours meet and loops can cross', tone: '2' }
+            ]
+          },
+          {
+            title: 'Position is not random',
+            body: 'Gene-poor chromosomes sit nearer the nuclear envelope, gene-rich ones nearer the middle — a tendency, not a rule, and it varies by cell type. The lamina at the periphery is a repressive environment, which is why where a gene sits is part of whether it is read at all.',
+            camera: [-34, 18, 74], target: [0, -2, 0],
+            pins: () => [
+              { at: atSite(17), label: 'Toward the centre', detail: 'small, gene-rich', tone: '1' },
+              { at: atSite(3), label: 'Toward the lamina', detail: 'large, gene-poor, quieter', tone: '4' }
+            ]
+          },
+          {
+            title: 'The envelope is perforated',
+            body: 'The grey shell is the nuclear envelope, and the holes in it are <strong>nuclear pore complexes</strong> — around 2,000–5,000 of them, each a ~100 MDa assembly of about thirty different proteins. Every mRNA leaving and every polymerase arriving goes through one.',
+            camera: [4, -16, 80], target: [0, -8, 0],
+            pins: () => [
+              { at: new THREE.Vector3(0, -R * 1.22, R * 0.3), label: 'Nuclear pore complexes', detail: '~2,000–5,000 per nucleus', tone: '3' }
+            ]
+          }
+        ]
+      });
+      root.append(sc.root);
+      ctx.onCleanup(() => envTexture?.dispose());
+    }
 
     /* ===================== 1. the scale problem ========================== */
     const s1 = el('section', { class: 'band' });

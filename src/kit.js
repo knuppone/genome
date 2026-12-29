@@ -163,6 +163,131 @@ export function canvas2d(ctx, mount, draw) {
 /* ---------- 3D viewer ---------- */
 /* makeViewer(ctx, mount, {build, tick, camera, target, fov, autoRotate, near, far, ortho})
    build(api) runs once, the first time the figure is near the viewport. */
+/* ---------- post-processing ----------
+   Loaded on demand: only figures that ask for bloom or depth of field pay for the
+   extra modules or the extra passes. */
+let fxModules = null;
+let fxAllowed = null;
+/* A software rasteriser (headless CI, a VM, a machine with no GPU driver) will run the
+   post-processing passes at a few frames a second. Detect that up front instead of
+   letting the adaptive fallback spend five seconds discovering it.
+   ?fx=force and ?fx=off override, which is how these figures get screenshotted. */
+function fxPermitted(renderer) {
+  const q = new URLSearchParams(location.search).get('fx');
+  if (q === 'force') return true;
+  if (q === 'off') return false;
+  if (fxAllowed !== null) return fxAllowed;
+  let name = '';
+  try {
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+  } catch { /* the extension is optional; fall through to allowing FX */ }
+  fxAllowed = !/swiftshader|llvmpipe|softwar|basic render|microsoft basic/i.test(name);
+  return fxAllowed;
+}
+async function loadFX() {
+  if (!fxModules) {
+    const [ec, rp, bp, ub, op] = await Promise.all([
+      import('three/addons/postprocessing/EffectComposer.js'),
+      import('three/addons/postprocessing/RenderPass.js'),
+      import('three/addons/postprocessing/BokehPass.js'),
+      import('three/addons/postprocessing/UnrealBloomPass.js'),
+      import('three/addons/postprocessing/OutputPass.js')
+    ]);
+    fxModules = {
+      EffectComposer: ec.EffectComposer, RenderPass: rp.RenderPass,
+      BokehPass: bp.BokehPass, UnrealBloomPass: ub.UnrealBloomPass, OutputPass: op.OutputPass
+    };
+  }
+  return fxModules;
+}
+
+/* ---------- studio environment ----------
+   A PMREM probe baked from a small emissive room. This is what makes a
+   MeshPhysicalMaterial read as a rendered object rather than a shaded diagram:
+   it gives every surface a direction-dependent reflection to pick up, so edges
+   catch light and cavities go quiet without any ambient-occlusion pass. */
+function studioEnvironment(renderer, tint = 'cool') {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const room = new THREE.Scene();
+  const box = new THREE.BoxGeometry(1, 1, 1);
+  const panels = [];
+  const panel = (color, intensity, pos, scale, rot = [0, 0, 0]) => {
+    const m = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity) }));
+    m.position.set(...pos); m.scale.set(...scale); m.rotation.set(...rot);
+    room.add(m); panels.push(m.material);
+    return m;
+  };
+  // the room itself: a dark shell so reflections fall off to near-black, not grey
+  const shell = new THREE.Mesh(box, new THREE.MeshBasicMaterial({
+    color: tint === 'warm' ? 0x120e0c : 0x0b1016, side: THREE.BackSide
+  }));
+  shell.scale.set(28, 18, 28); room.add(shell); panels.push(shell.material);
+  // key: a broad cool panel high on one side
+  panel('#cfe4ff', 7.5, [-6, 7, 5], [11, 0.4, 11]);
+  // fill: dimmer, opposite, slightly green so mid-tones do not go flat blue
+  panel('#9fd9c8', 1.9, [8, -1, 4], [8, 6, 0.4]);
+  // rim: a warm strip behind, which is what separates a dark object from a dark field
+  panel('#ffb9d8', 3.0, [0, 2, -9], [12, 4, 0.4]);
+  // a soft bounce from below so undersides are not dead
+  panel('#5f7f9e', 1.1, [0, -8, 0], [14, 0.4, 14]);
+
+  const target = pmrem.fromScene(room, 0.04);
+  box.dispose();
+  panels.forEach(m => m.dispose());
+  pmrem.dispose();
+  return target.texture;
+}
+
+/* The studio backdrop, drawn inside the scene rather than in CSS. It has to live in
+   the scene because the post-processing composer renders opaque, so a page-level
+   gradient behind a transparent canvas disappears the moment bloom is switched on. */
+function backdropTexture(variant = 'cool') {
+  const cv = document.createElement('canvas');
+  cv.width = 512; cv.height = 512;
+  const c = cv.getContext('2d');
+  const warm = variant === 'warm';
+  c.fillStyle = '#0a1017'; c.fillRect(0, 0, 512, 512);
+  const blob = (x, y, r, color) => {
+    const g = c.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, color); g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g; c.fillRect(0, 0, 512, 512);
+  };
+  blob(256, 236, 330, '#1b2d3d');
+  blob(110, 40, 300, warm ? '#4a3a2e' : '#2d4f6b');
+  blob(440, 480, 250, '#3b2f52');
+  // a soft dark edge so the object never fights the corners of the frame
+  const v = c.createRadialGradient(256, 236, 150, 256, 256, 380);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.55)');
+  c.fillStyle = v; c.fillRect(0, 0, 512, 512);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/* A soft elliptical shadow laid under an object. Cheaper and better behaved than a
+   shadow map for objects that float, and it is what gives them somewhere to sit. */
+export function contactShadow(radius = 10, { opacity = 0.55, squash = 1 } = {}) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 256;
+  const c = cv.getContext('2d');
+  const g = c.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, 'rgba(0,0,0,0.85)');
+  g.addColorStop(0.45, 'rgba(0,0,0,0.33)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = g; c.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(cv);
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(radius * 2, radius * 2 * squash),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity, depthWrite: false, blending: THREE.NormalBlending })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.renderOrder = -1;
+  return m;
+}
+
 export function makeViewer(ctx, mount, opts = {}) {
   const state = { built: false, visible: false, raf: 0, api: null, hoverFn: null, pickables: null };
   const io = new IntersectionObserver(entries => {
@@ -174,17 +299,31 @@ export function makeViewer(ctx, mount, opts = {}) {
   io.observe(mount);
   ctx.onCleanup(() => { io.disconnect(); teardown(); });
 
-  let renderer, scene, camera, controls, ro, tipEl, clock;
+  let renderer, scene, camera, controls, ro, tipEl, clock, envTex, bgTex, api_key, composer, bokeh;
 
   function build() {
     state.built = true;
     mount.querySelector('.ph')?.remove();
-    renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    renderer.setClearColor(opts.bg ?? PAL.bg, opts.alpha ? 0 : 1);
+    // transparent by default: the stage's CSS gradient shows through, which gives every
+    // figure a lit backdrop and a vignette for free, with nothing to render
+    renderer.setClearColor(opts.bg ?? PAL.bg, opts.opaque ? 1 : 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = opts.exposure ?? 1.35;
+    if (opts.shadows) {
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
     mount.append(renderer.domElement);
+    mount.classList.add('lit');
     scene = new THREE.Scene();
+    if (opts.backdrop !== false) {
+      bgTex = backdropTexture(opts.envTint);
+      scene.background = bgTex;
+      scene.backgroundIntensity = opts.backdropIntensity ?? 1;
+    }
     const cam = opts.camera || [0, 0, 36];
     const r0 = mount.getBoundingClientRect();
     camera = new THREE.PerspectiveCamera(opts.fov || 45, (r0.width && r0.height) ? r0.width / r0.height : 1.6, opts.near || 0.1, opts.far || 4000);
@@ -203,12 +342,23 @@ export function makeViewer(ctx, mount, opts = {}) {
     controls.update();
     clock = new THREE.Clock();
 
-    // default three-point lighting
+    // image-based lighting does most of the work; the directionals only add shape
     if (opts.lights !== false) {
-      scene.add(new THREE.HemisphereLight(0xcfe6ff, 0x0a1118, 0.9));
-      const key = new THREE.DirectionalLight(0xffffff, 2.1); key.position.set(4, 6, 8); scene.add(key);
-      const fill = new THREE.DirectionalLight(0x8fc6ff, 0.75); fill.position.set(-7, -2, 4); scene.add(fill);
-      const rim = new THREE.DirectionalLight(0xff9ad0, 0.6); rim.position.set(0, 3, -9); scene.add(rim);
+      envTex = studioEnvironment(renderer, opts.envTint);
+      scene.environment = envTex;
+      scene.environmentIntensity = opts.envIntensity ?? 1.45;
+      const key = new THREE.DirectionalLight(0xffffff, opts.keyIntensity ?? 1.9);
+      key.position.set(5, 8, 7);
+      if (opts.shadows) {
+        key.castShadow = true;
+        key.shadow.mapSize.set(1024, 1024);
+        key.shadow.bias = -0.0012;
+        key.shadow.normalBias = 0.03;
+      }
+      scene.add(key);
+      scene.add(new THREE.DirectionalLight(0x9ec9ff, 0.35).translateX(-8).translateY(-3).translateZ(5));
+      const rim = new THREE.DirectionalLight(0xff9ad0, 0.75); rim.position.set(-2, 2, -9); scene.add(rim);
+      api_key = key;
     }
 
     const api = {
@@ -231,10 +381,68 @@ export function makeViewer(ctx, mount, opts = {}) {
     mount.append(tipEl);
 
     opts.build && opts.build(api);
+
+    if (opts.shadows && api_key) {
+      const bb = new THREE.Box3().setFromObject(scene);
+      if (bb.isEmpty() === false && isFinite(bb.min.x)) {
+        const sph = bb.getBoundingSphere(new THREE.Sphere());
+        const r = Math.max(1, sph.radius) * 1.3;
+        const cam2 = api_key.shadow.camera;
+        cam2.left = -r; cam2.right = r; cam2.top = r; cam2.bottom = -r;
+        cam2.near = 0.1; cam2.far = r * 6;
+        api_key.position.copy(sph.center).add(new THREE.Vector3(0.5, 0.9, 0.7).normalize().multiplyScalar(r * 2.4));
+        api_key.target.position.copy(sph.center);
+        scene.add(api_key.target);
+        cam2.updateProjectionMatrix();
+        scene.traverse(o2 => {
+          if (!o2.isMesh || o2.userData.noShadow) return;
+          o2.castShadow = true;
+          if (o2.material && o2.material.transparent !== true) o2.receiveShadow = true;
+        });
+      }
+    }
     api.setHome();
+
+    // bloom is on everywhere by default — it is subtle, and it is what stops emissive
+    // highlights reading as flat colour. Depth of field is opt-in: it would blur the
+    // text sprites that several diagram figures depend on.
+    const wantFX = (opts.bloom ?? true) || opts.dof;
+    if (wantFX && fxPermitted(renderer)) buildFX();
 
     ro = new ResizeObserver(resize); ro.observe(mount);
     resize();
+  }
+
+  async function buildFX() {
+    const FX = await loadFX();
+    if (!renderer) return;                     // torn down while the import was in flight
+    // the composer runs several full-screen passes, so rendering it at devicePixelRatio 2
+    // costs four times the fragments for no visible gain at these sizes
+    renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
+    const r = mount.getBoundingClientRect();
+    const c = new FX.EffectComposer(renderer);
+    c.setSize(r.width || 800, r.height || 500);
+    c.addPass(new FX.RenderPass(scene, camera));
+    if (opts.bloom !== false) {
+      const b = (opts.bloom && opts.bloom !== true) ? opts.bloom : {};
+      c.addPass(new FX.UnrealBloomPass(
+        new THREE.Vector2(r.width || 800, r.height || 500),
+        b.strength ?? 0.28, b.radius ?? 0.6, b.threshold ?? 1.15));
+    }
+    if (opts.dof) {
+      const d = opts.dof === true ? {} : opts.dof;
+      bokeh = new FX.BokehPass(scene, camera, {
+        focus: d.focus ?? camera.position.length(),
+        aperture: d.aperture ?? 0.0004,
+        maxblur: d.maxblur ?? 0.006
+      });
+      c.addPass(bokeh);
+    }
+    c.addPass(new FX.OutputPass());
+    composer = c;
+    // the composer owns tone mapping from here, via OutputPass
+    renderer.toneMapping = THREE.NoToneMapping;
+    loop();
   }
 
   function resize() {
@@ -242,9 +450,39 @@ export function makeViewer(ctx, mount, opts = {}) {
     const r = mount.getBoundingClientRect();
     if (!r.width || !r.height) return;
     renderer.setSize(r.width, r.height, false);
+    composer?.setSize(r.width, r.height);
     camera.aspect = r.width / r.height;
     camera.updateProjectionMatrix();
-    renderer.render(scene, camera);
+    draw();
+  }
+
+  function draw() {
+    if (composer) composer.render();
+    else renderer.render(scene, camera);
+  }
+
+  /* Bloom and depth of field are a finish, not a feature. On a machine that cannot
+     afford them — software rendering, an old phone — a smooth 60 fps figure is worth
+     more than a soft one, so drop the passes rather than ship a slideshow. */
+  let costTime = 0, costFrames = 0, costWarm = 0;
+  function watchCost(dt) {
+    // ?fx=force is for inspecting the finished look on a machine that cannot run it
+    // at speed, so it has to survive the fallback as well as the capability check
+    if (new URLSearchParams(location.search).get('fx') === 'force') return;
+    if (costWarm < 6) { costWarm++; return; }  // shaders still compiling
+    costTime += dt; costFrames++;
+    // judge on elapsed time, not a frame count: at 6 fps a 100-frame window is 16 seconds
+    if (costTime < 0.7) return;
+    const avg = costTime / costFrames;
+    costTime = 0; costFrames = 0;
+    if (avg > 0.042) {                         // below ~24 fps, sustained
+      composer.dispose?.();
+      composer = null; bokeh = null;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = opts.exposure ?? 1.35;
+      renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+      resize();
+    }
   }
 
   /* hover tooltips: hover(() => [objects], hit => text|null) */
@@ -282,7 +520,10 @@ export function makeViewer(ctx, mount, opts = {}) {
       const dt = Math.min(0.05, clock.getDelta());
       controls.update();
       opts.tick && opts.tick(state.api, dt, clock.elapsedTime);
-      renderer.render(scene, camera);
+      // keep the focal plane on whatever the camera is orbiting, or nothing is ever sharp
+      if (bokeh) bokeh.uniforms.focus.value = camera.position.distanceTo(controls.target);
+      draw();
+      if (composer) watchCost(dt);
     };
     state.raf = requestAnimationFrame(frame);
   }
@@ -300,6 +541,11 @@ export function makeViewer(ctx, mount, opts = {}) {
       if (Array.isArray(m)) m.forEach(x => { x.map?.dispose?.(); x.dispose?.(); });
       else if (m) { m.map?.dispose?.(); m.dispose?.(); }
     });
+    composer?.dispose?.();
+    composer = null; bokeh = null;
+    envTex?.dispose?.();
+    bgTex?.dispose?.();
+    envTex = bgTex = null;
     renderer?.dispose();
     renderer?.forceContextLoss?.();
     renderer?.domElement?.remove();
@@ -350,12 +596,24 @@ export function tubeBetween(a, b, radius, material, radialSegments = 8) {
   return mesh;
 }
 
-export function mat(color, { rough = 0.38, metal = 0.08, emissive = 0, emissiveIntensity = 0.35, transparent = false, opacity = 1, flat = false } = {}) {
+export function mat(color, {
+  rough = 0.34, metal = 0.05, emissive = 0, emissiveIntensity = 0.35,
+  transparent = false, opacity = 1, flat = false,
+  physical = false, clearcoat = 0, sheen = 0, env = 1.15
+} = {}) {
   if (flat) return new THREE.MeshBasicMaterial({ color, transparent, opacity });
-  return new THREE.MeshStandardMaterial({
+  // the environment probe now supplies the ambient term, so the old emissive floor
+  // (which was there to stop unlit sides going black) would only wash colours out
+  const common = {
     color, roughness: rough, metalness: metal,
-    emissive: emissive || color, emissiveIntensity: emissive ? emissiveIntensity : 0.06,
-    transparent, opacity
+    emissive: emissive || color, emissiveIntensity: emissive ? emissiveIntensity : 0.015,
+    envMapIntensity: env, transparent, opacity
+  };
+  if (!physical && !clearcoat && !sheen) return new THREE.MeshStandardMaterial(common);
+  return new THREE.MeshPhysicalMaterial({
+    ...common,
+    clearcoat, clearcoatRoughness: 0.28,
+    sheen, sheenColor: new THREE.Color(color), sheenRoughness: 0.6
   });
 }
 
@@ -440,3 +698,202 @@ export function rng(seed = 1) {
   return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
 }
 export function gauss(r) { return Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r()); }
+
+/* ---------- showcase: a scene that leads, with the words arranged around it ----------
+   The chapter figures put a picture inside an argument. A showcase does the opposite:
+   one large scene stays on screen while short steps scroll past it, each step moving the
+   camera and pinning its own labels to points on the model. Nothing here is decorative —
+   a pin is anchored to a world-space position and tracks it every frame, so the label
+   stays attached to the thing it names however the model is turned.
+
+   showcase(ctx, {
+     kicker, title, lede,
+     viewer: { ...makeViewer options },        // build() receives the api as usual
+     steps: [{
+       title, body,                            // the words for this step
+       camera: [x,y,z], target: [x,y,z],       // where the camera travels to
+       pins: [{ at: Vector3 | () => Vector3, label, detail, side, tone }],
+       onEnter(api), onExit(api)
+     }]
+   })
+*/
+export function showcase(ctx, { kicker, title, lede, viewer = {}, steps = [] } = {}) {
+  const root = el('section', { class: 'showcase' });
+  const stage = el('div', { class: 'showcase-stage' });
+  const viewport = el('div', { class: 'viewer showcase-viewer' });
+  const pinLayer = el('div', { class: 'pin-layer' });
+  const leaders = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  leaders.setAttribute('class', 'leaders');
+  stage.append(viewport, leaders, pinLayer);
+
+  const stepCol = el('div', { class: 'showcase-steps' });
+  if (kicker || title || lede) {
+    stepCol.append(el('div', { class: 'showcase-intro' },
+      kicker ? el('span', { class: 'kicker', text: kicker }) : null,
+      title ? el('h2', { text: title }) : null,
+      lede ? el('p', { class: 'lede', html: lede }) : null));
+  }
+
+  const stepEls = steps.map((s, i) => {
+    const node = el('div', { class: 'step', 'data-i': String(i) },
+      el('span', { class: 'step-n', text: String(i + 1).padStart(2, '0') }),
+      s.title ? el('h3', { text: s.title }) : null,
+      s.body ? el('p', { html: s.body }) : null);
+    stepCol.append(node);
+    return node;
+  });
+  root.append(stage, stepCol);
+
+  /* ---- pins ---- */
+  let pins = [];                     // live pin records for the current step
+  function clearPins() {
+    pinLayer.innerHTML = '';
+    while (leaders.firstChild) leaders.removeChild(leaders.firstChild);
+    pins = [];
+  }
+  function setPins(list) {
+    clearPins();
+    (list || []).forEach(p => {
+      const node = el('div', { class: `pin${p.tone ? ' tone-' + p.tone : ''}${p.side === 'left' ? ' left' : ''}` },
+        el('span', { class: 'pin-label', text: p.label || '' }),
+        p.detail ? el('span', { class: 'pin-detail', html: p.detail }) : null);
+      pinLayer.append(node);
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      line.setAttribute('class', 'leader' + (p.tone ? ' tone-' + p.tone : ''));
+      leaders.append(line);
+      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('class', 'leader-dot' + (p.tone ? ' tone-' + p.tone : ''));
+      dot.setAttribute('r', '3.5');
+      leaders.append(dot);
+      pins.push({ spec: p, node, line, dot });
+    });
+    requestAnimationFrame(() => pinLayer.classList.add('in'));
+  }
+
+  const v3 = new THREE.Vector3();
+  function layoutPins(api) {
+    if (!pins.length || !api) return;
+    const r = viewport.getBoundingClientRect();
+    if (!r.width) return;
+    leaders.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+    leaders.setAttribute('width', r.width);
+    leaders.setAttribute('height', r.height);
+
+    // project every anchor, then stack the labels down each edge so they never overlap
+    const rows = pins.map(p => {
+      const at = typeof p.spec.at === 'function' ? p.spec.at() : p.spec.at;
+      v3.copy(at).project(api.camera);
+      const x = (v3.x * 0.5 + 0.5) * r.width;
+      const y = (-v3.y * 0.5 + 0.5) * r.height;
+      const behind = v3.z > 1;
+      return { p, x, y, behind, side: p.spec.side || (x > r.width * 0.5 ? 'right' : 'left') };
+    });
+    for (const side of ['left', 'right']) {
+      const col = rows.filter(q => q.side === side).sort((a, b) => a.y - b.y);
+      let last = -1e9;
+      col.forEach(q => {
+        const h = q.p.node.offsetHeight || 44;
+        const want = Math.max(10, Math.min(r.height - h - 10, q.y - h / 2));
+        const yy = Math.max(want, last + 10);
+        last = yy + h;
+        q.ty = yy;
+      });
+    }
+    rows.forEach(q => {
+      const { p } = q;
+      const w = p.node.offsetWidth || 150;
+      const h = p.node.offsetHeight || 44;
+      const px = q.side === 'left' ? 14 : r.width - w - 14;
+      p.node.style.transform = `translate(${px}px, ${q.ty}px)`;
+      p.node.classList.toggle('behind', q.behind);
+      // the leader leaves the pin from whichever edge faces the point it names
+      const sx = q.side === 'left' ? px + w : px;
+      const sy = q.ty + h / 2;
+      const mx = (sx + q.x) / 2;
+      p.line.setAttribute('d', `M ${sx} ${sy} C ${mx} ${sy}, ${mx} ${q.y}, ${q.x} ${q.y}`);
+      p.line.style.opacity = q.behind ? 0.22 : 0.85;
+      p.dot.setAttribute('cx', q.x);
+      p.dot.setAttribute('cy', q.y);
+      p.dot.style.opacity = q.behind ? 0.25 : 1;
+    });
+  }
+
+  /* ---- camera travel ---- */
+  let travel = null;                 // {fromP, toP, fromT, toT, t, dur}
+  let userTook = false;              // a drag hands control back to the reader
+  const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+  function goTo(api, camPos, camTarget, dur = 1.1) {
+    if (!api || !camPos) return;
+    travel = {
+      fromP: api.camera.position.clone(), toP: new THREE.Vector3(...camPos),
+      fromT: api.controls.target.clone(),
+      toT: camTarget ? new THREE.Vector3(...camTarget) : api.controls.target.clone(),
+      t: 0, dur
+    };
+  }
+
+  /* ---- the viewer itself ---- */
+  let active = -1;
+  const view = makeViewer(ctx, viewport, {
+    dof: true,
+    ...viewer,
+    build(api) {
+      viewer.build && viewer.build(api);
+      api.controls.addEventListener('start', () => { userTook = true; travel = null; });
+      // show the first step as soon as there is something to show
+      queueMicrotask(() => activate(0, true));
+    },
+    tick(api, dt, t) {
+      viewer.tick && viewer.tick(api, dt, t);
+      if (travel) {
+        travel.t = Math.min(1, travel.t + dt / travel.dur);
+        const k = ease(travel.t);
+        api.camera.position.lerpVectors(travel.fromP, travel.toP, k);
+        api.controls.target.lerpVectors(travel.fromT, travel.toT, k);
+        api.controls.update();
+        if (travel.t >= 1) travel = null;
+      }
+      layoutPins(api);
+    }
+  });
+
+  function activate(i, immediate = false) {
+    if (i === active || i < 0 || i >= steps.length) return;
+    const prev = steps[active];
+    active = i;
+    const s = steps[i];
+    stepEls.forEach((n, k) => n.classList.toggle('on', k === i));
+    const api = view.api;
+    prev?.onExit?.(api);
+    s.onEnter?.(api);
+    if (api) {
+      userTook = false;
+      if (immediate && s.camera) {
+        api.camera.position.set(...s.camera);
+        if (s.target) api.controls.target.set(...s.target);
+        api.controls.update();
+      } else if (s.camera) goTo(api, s.camera, s.target);
+      pinLayer.classList.remove('in');
+      setTimeout(() => { setPins(typeof s.pins === 'function' ? s.pins(api) : s.pins); layoutPins(api); },
+        immediate ? 0 : 260);
+    }
+  }
+
+  /* a step owns the stage while its text is in the middle band of the viewport */
+  const so = new IntersectionObserver(entries => {
+    let best = null;
+    for (const e of entries) if (e.isIntersecting) {
+      if (!best || e.intersectionRatio > best.intersectionRatio) best = e;
+    }
+    if (best) activate(+best.target.dataset.i);
+  }, { rootMargin: '-45% 0px -45% 0px', threshold: [0, 0.5, 1] });
+  stepEls.forEach(n => so.observe(n));
+  ctx.onCleanup(() => so.disconnect());
+
+  const onResize = () => layoutPins(view.api);
+  window.addEventListener('resize', onResize);
+  ctx.onCleanup(() => window.removeEventListener('resize', onResize));
+
+  return { root, stage: viewport, view, get api() { return view.api; }, activate };
+}

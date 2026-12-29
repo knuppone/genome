@@ -42,6 +42,7 @@ export default {
 
     const view = makeViewer(ctx, f1.stage, {
       camera: [0, 0, 60], minDistance: 8, maxDistance: 400,
+      dof: true,
       async build(api) {
         await draw(api);
         api.hover(() => current ? [current] : [], hit => {
