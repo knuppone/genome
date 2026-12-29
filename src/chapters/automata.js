@@ -1,9 +1,59 @@
 import {
-  el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
+  el, fig, makeViewer, slider, segmented, toggle, button, readout,
   canvas2d, quiz, rng, mat, PAL, THREE
 } from '../kit.js';
 
 /* ------------------------------------------------------------- helpers */
+/* Both grids in this chapter are flat fields seen from above. Frame them by
+   solving for the distance at which the grid's projected height and its width
+   both land inside the frame, rather than fitting a bounding sphere. */
+/* Re-run a fit whenever the canvas changes size. A one-shot fit a few frames
+   after build is not enough: the stage can still be laid out at a different
+   aspect then, and a fit solved for a wide canvas overflows a narrow one. */
+function sizeWatch(api, fit) {
+  let lw = -1, lh = -1;
+  const check = () => {
+    const cv = api.renderer.domElement;
+    const w = cv.clientWidth || cv.width, h = cv.clientHeight || cv.height;
+    if (!w || !h) return;
+    if (w !== lw || h !== lh) { lw = w; lh = h; fit(); }
+  };
+  check();
+  return check;
+}
+
+function angleView(api, halfW, halfD, elevDeg, pad = 1.04) {
+  const cam = api.camera, cv = api.renderer.domElement;
+  const w = cv.clientWidth || cv.width, h = cv.clientHeight || cv.height;
+  if (w && h) { cam.aspect = w / h; cam.updateProjectionMatrix(); }
+  const e = THREE.MathUtils.degToRad(elevDeg);
+  const dir = new THREE.Vector3(0, Math.sin(e), Math.cos(e));
+  /* Solving the distance from the grid's half-extents is wrong for a tilted
+     camera: the near edge of the field is much closer than its centre, so it
+     projects wider and runs off the sides. Project the eight corners instead
+     and shrink until the worst of them sits inside the frame. */
+  const corners = [];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const sy of [0, 2])
+    corners.push(new THREE.Vector3(sx * halfW, sy, sz * halfD));
+  let d = Math.max(halfD, halfW) * 2;
+  for (let it = 0; it < 24; it++) {
+    cam.position.copy(dir).multiplyScalar(d);
+    cam.lookAt(0, 0, 0);
+    cam.updateMatrixWorld(true);
+    let m = 0;
+    for (const c of corners) {
+      const q = c.clone().project(cam);
+      m = Math.max(m, Math.abs(q.x), Math.abs(q.y));
+    }
+    if (!isFinite(m) || m <= 0) break;
+    d *= m * pad;
+  }
+  cam.position.copy(dir).multiplyScalar(d);
+  api.controls.target.set(0, 0, 0);
+  api.controls.update();
+  api.setHome();
+}
+
 function loopWhileVisible(ctx, node, fn) {
   let raf = 0, last = 0, on = false, paused = false;
   const frame = t => {
@@ -73,31 +123,44 @@ export default {
     const f1 = fig({
       title: 'Spacetime of one elementary rule',
       hint: 'drag to orbit · change the rule number',
-      aspect: '16/9',
+      aspect: '4/3',
+      legend: [[PAL.accent, 'generation 1'], ['#7a66ee', 'middle generations'], [PAL.accent2, `generation ${G}`]],
       note: 'Each row is one generation, running away from you in depth; colour runs from the first generation to the last. The lookup table under the controls is the complete definition of the rule — there is nothing else. Boundaries wrap around.'
     });
     w1.append(f1.root);
 
-    let inst = null, dummy = null, colorA = null, colorB = null;
+    let inst = null, dummy = null, colorA = null, colorB = null, refit1 = null;
     const view1 = makeViewer(ctx, f1.stage, {
       camera: [0, 40, 70], fov: 34,
       build(api) {
         dummy = new THREE.Object3D();
         colorA = new THREE.Color(PAL.accent);
         colorB = new THREE.Color(PAL.accent2);
-        const geo = new THREE.BoxGeometry(0.9, 0.55, 0.9);
-        inst = new THREE.InstancedMesh(geo, mat(0xffffff, { rough: 0.42 }), W * G);
+        const geo = new THREE.BoxGeometry(0.92, 0.5, 0.92);
+        /* ~9,300 lit boxes filling the frame is fragment-bound on a software
+           rasteriser: the standard shader samples the environment probe per
+           fragment. `bulk` swaps in Phong, which is indistinguishable on cells
+           this size and takes the figure from 16 fps back over 30. */
+        inst = new THREE.InstancedMesh(geo, mat(0xffffff, { rough: 0.5, metal: 0.02, bulk: true }), W * G);
         inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         api.scene.add(inst);
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(W + 2, 0.2, G + 2), mat(0x0c1218, { rough: 1 }));
-        plate.position.set(0, -0.5, 0);
+        /* the plate is the background, not an object: matte and almost
+           unlit, so the cells are the only thing catching light */
+        /* the plate covers most of the frame, so a lit material makes it the
+           single most expensive thing on screen for no visual gain */
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(W + 2, 0.2, G + 2),
+          mat(0x0d141c, { flat: true }));
+        plate.position.set(0, -0.52, 0);
         api.scene.add(plate);
+        const grid = new THREE.GridHelper(G + 2, (G + 2) / 2, 0x1b2630, 0x151e27);
+        grid.position.y = -0.4;
+        grid.material.transparent = true; grid.material.opacity = 0.35;
+        api.scene.add(grid);
         computeCA(); paint();
-        fitView(api, G * 1.0, W * 1.06, 1.08);
-        api.camera.position.set(0, api.camera.position.z * 0.80, api.camera.position.z * 0.60);
-        api.controls.update(); api.setHome();
+        refit1 = sizeWatch(api, () => angleView(api, (W + 2) / 2, (G + 2) / 2, 60, 1.09));
       },
-      tick() {
+      tick(api, dt) {
+        if (refit1) refit1();
         if (animating && reveal < G) { reveal = Math.min(G, reveal + 0.9); paint(); }
       }
     });
@@ -111,7 +174,7 @@ export default {
           dummy.position.set(i - W / 2, 0, g - G / 2);
           dummy.updateMatrix();
           inst.setMatrixAt(n, dummy.matrix);
-          c.copy(colorA).lerp(colorB, g / G);
+          c.copy(colorA).lerpHSL(colorB, g / G).multiplyScalar(0.82);
           inst.setColorAt(n, c);
           n++;
         }
@@ -177,7 +240,8 @@ export default {
     const f2 = fig({
       title: 'Game of Life — height shows how long a cell has been alive',
       hint: 'pick a pattern · drag to orbit',
-      aspect: '16/9',
+      aspect: '4/3',
+      legend: [[PAL.accent, 'just born'], ['#8fd36a', 'a few generations old'], [PAL.warn, 'alive 25+ generations']],
       note: 'A 44×44 grid with hard boundaries, so patterns that reach the edge die there. Cell height encodes age in generations, which is a visualisation choice — the rule itself only ever sees the binary state.'
     });
     w2.append(f2.root);
@@ -221,23 +285,32 @@ export default {
       }
       life = next; lifeGen++;
     }
-    let linst = null, ldummy = null;
+    let linst = null, ldummy = null, refit2 = null;
     const view2 = makeViewer(ctx, f2.stage, {
       camera: [0, 40, 60], fov: 34,
       build(api) {
         ldummy = new THREE.Object3D();
-        linst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.86, 1, 0.86), mat(0xffffff, { rough: 0.4 }), N * N);
+        linst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.88, 1, 0.88),
+          mat(0xffffff, { rough: 0.42, metal: 0.03, bulk: true }), N * N);
         linst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         api.scene.add(linst);
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(N + 1.5, 0.3, N + 1.5), mat(0x0c1218, { rough: 1 }));
-        plate.position.y = -0.3;
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(N + 1.5, 0.3, N + 1.5),
+          mat(0x0d141c, { flat: true }));
+        plate.position.y = -0.32;
         api.scene.add(plate);
+        const grid = new THREE.GridHelper(N, N / 2, 0x1b2630, 0x151e27);
+        grid.position.y = -0.16;
+        grid.material.transparent = true; grid.material.opacity = 0.35;
+        api.scene.add(grid);
         setPattern('gun');
-        fitView(api, N * 1.0, N * 1.05, 1.06);
-        api.camera.position.set(0, api.camera.position.z * 0.80, api.camera.position.z * 0.60);
-        api.controls.update(); api.setHome();
+        /* run the gun in before the reader arrives: an empty board with one
+           machine in the corner says much less than a board full of gliders */
+        for (let k = 0; k < 170; k++) stepLife();
+        paintLife();
+        refit2 = sizeWatch(api, () => angleView(api, (N + 1.5) / 2, (N + 1.5) / 2, 58, 1.09));
       },
       tick(api, dt) {
+        if (refit2) refit2();
         if (!lifeRunning) return;
         acc += dt * lifeSpeed;
         let steps = 0;
@@ -248,7 +321,7 @@ export default {
     function paintLife() {
       if (!linst) return;
       let n = 0;
-      const c = new THREE.Color(), young = new THREE.Color(PAL.accent3), old = new THREE.Color(PAL.warn);
+      const c = new THREE.Color(), young = new THREE.Color(PAL.accent), old = new THREE.Color(PAL.warn);
       for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
         const i = y * N + x;
         if (!life[i]) continue;
@@ -258,7 +331,7 @@ export default {
         ldummy.scale.set(1, hgt, 1);
         ldummy.updateMatrix();
         linst.setMatrixAt(n, ldummy.matrix);
-        c.copy(young).lerp(old, a);
+        c.copy(young).lerpHSL(old, a).multiplyScalar(0.85);
         linst.setColorAt(n, c);
         n++;
       }
@@ -296,7 +369,8 @@ export default {
       title: 'Gray–Scott reaction–diffusion',
       hint: 'drag on the canvas to seed · move feed and kill',
       aspect: '16/9',
-      note: 'A 170×170 periodic lattice integrated in your browser (Du=0.16, Dv=0.08, dt=1, 8 steps per frame). Colour shows the concentration of V, the autocatalytic species that consumes the fed substrate U. Presets are the commonly quoted parameter regimes; between them the behaviour changes continuously.'
+      legend: [['#0a1016', 'V absent'], ['#2ee6c2', 'V at maximum']],
+      note: 'A 170×170 periodic lattice integrated in your browser (Du=0.16, Dv=0.08, dt=1, 8 steps per frame). Colour shows the concentration of V, the autocatalytic species that consumes the fed substrate U. The lattice is periodic, so it is drawn scaled to fill the frame with the overflow cropped — what you see is a true window on the field. Presets are the commonly quoted parameter regimes; between them the behaviour changes continuously.'
     });
     w3.append(f3.root);
 
@@ -334,7 +408,9 @@ export default {
     }
     seedRD();
     const c3 = canvas2d(ctx, f3.stage, (c, w, h) => {
-      const side = Math.min(w, h);
+      /* the lattice is periodic, so filling the frame by scaling to the larger
+         side and cropping the overflow shows a true piece of the field */
+      const side = Math.max(w, h);
       const img = c.createImageData(RD, RD);
       for (let i = 0; i < RD * RD; i++) {
         const v = Math.min(1, V[i] * 2.4);
@@ -356,7 +432,7 @@ export default {
       let down = false;
       const paintAt = ev => {
         const r = cv.getBoundingClientRect();
-        const side = Math.min(r.width, r.height);
+        const side = Math.max(r.width, r.height);
         const x = (ev.clientX - r.left - (r.width - side) / 2) / side;
         const y = (ev.clientY - r.top - (r.height - side) / 2) / side;
         if (x < 0 || x > 1 || y < 0 || y > 1) return;
@@ -419,12 +495,15 @@ export default {
       title: 'French flag: one gradient, two thresholds',
       hint: 'add noise, then switch on feedback',
       aspect: '16/7',
+      legend: [[PAL.warn, 'morphogen concentration'], [PAL.accent, 'fate A · above threshold 1'], ['#9aa8b5', 'fate B · between'], [PAL.accent2, 'fate C · below threshold 2']],
       note: 'An illustrative model, not fitted data: an exponential gradient with multiplicative noise, read by two thresholds. "Feedback" applies three rounds of local mutual repression between neighbouring fates, which is the standard mechanism for boundary sharpening.'
     });
     w4.append(f4.root);
     let noise = 0.0, decay = 3.2, feedback = false;
+    const FATE_COL = [PAL.accent, '#9aa8b5', PAL.accent2];
     const c4 = canvas2d(ctx, f4.stage, (c, w, h) => {
-      const n = 120, cellW = (w - 60) / n;
+      const padL = 54, padR = 18;
+      const n = 120, cellW = (w - padL - padR) / n;
       const r = rng(31);
       const conc = Array.from({ length: n }, (_, i) => Math.exp(-decay * i / n) * (1 + noise * (r() * 2 - 1)));
       let fate = conc.map(v => v > 0.45 ? 0 : v > 0.14 ? 1 : 2);
@@ -437,32 +516,56 @@ export default {
           });
         }
       }
-      const COL = [PAL.accent, PAL.ink2, PAL.accent2];
       c.fillStyle = '#070a0e'; c.fillRect(0, 0, w, h);
-      // gradient curve
-      const gy = 26, gh = Math.max(40, h * 0.42);
-      c.strokeStyle = PAL.warn; c.lineWidth = 2; c.beginPath();
-      conc.forEach((v, i) => { const X = 30 + i * cellW, Y = gy + gh * (1 - Math.min(1.2, v) / 1.2); i ? c.lineTo(X, Y) : c.moveTo(X, Y); });
-      c.stroke();
-      [[0.45, 'threshold 1'], [0.14, 'threshold 2']].forEach(([t, lab]) => {
-        const Y = gy + gh * (1 - t / 1.2);
-        c.strokeStyle = '#2a3744'; c.setLineDash([4, 4]);
-        c.beginPath(); c.moveTo(30, Y); c.lineTo(30 + n * cellW, Y); c.stroke(); c.setLineDash([]);
-        c.fillStyle = PAL.ink3; c.font = "500 10px 'IBM Plex Mono', monospace"; c.textAlign = 'left';
-        c.fillText(lab, 34, Y - 4);
+      c.textBaseline = 'middle';
+      const gy = 30, gh = Math.max(44, h * 0.44);
+      const Y = v => gy + gh * (1 - Math.min(1.2, v) / 1.2);
+      const X = i => padL + i * cellW;
+      /* concentration axis: gridlines with values, not a bare curve */
+      c.font = "500 10.5px 'IBM Plex Mono', monospace";
+      for (let v = 0; v <= 1.2001; v += 0.3) {
+        c.strokeStyle = '#1a232c'; c.lineWidth = 1;
+        c.beginPath(); c.moveTo(padL, Y(v)); c.lineTo(padL + n * cellW, Y(v)); c.stroke();
+        c.fillStyle = PAL.ink3; c.textAlign = 'right';
+        c.fillText(v.toFixed(1), padL - 8, Y(v));
+      }
+      /* thresholds, drawn in the colour of the fate they create */
+      [[0.45, 'threshold 1', FATE_COL[0]], [0.14, 'threshold 2', FATE_COL[2]]].forEach(([t, lab, col]) => {
+        c.strokeStyle = col; c.globalAlpha = 0.55; c.setLineDash([5, 4]); c.lineWidth = 1.3;
+        c.beginPath(); c.moveTo(padL, Y(t)); c.lineTo(padL + n * cellW, Y(t)); c.stroke();
+        c.setLineDash([]); c.globalAlpha = 1;
+        c.fillStyle = col; c.font = "500 10px 'IBM Plex Mono', monospace"; c.textAlign = 'right';
+        c.fillText(`${lab} (${t})`, padL + n * cellW - 4, Y(t) - 9);
       });
-      // fates
-      const fy = gy + gh + 18, fh = Math.max(26, h - fy - 34);
-      fate.forEach((f, i) => { c.fillStyle = COL[f]; c.fillRect(30 + i * cellW, fy, Math.ceil(cellW) + 0.5, fh); });
-      c.fillStyle = PAL.ink3; c.font = "500 11px 'IBM Plex Mono', monospace"; c.textAlign = 'left';
-      c.fillText('morphogen concentration', 30, 16);
-      c.fillText('cell fate along the axis', 30, fy + fh + 16);
+      /* the gradient */
+      c.strokeStyle = PAL.warn; c.lineWidth = 2.4; c.lineJoin = 'round'; c.beginPath();
+      conc.forEach((v, i) => { const px = X(i), py = Y(v); i ? c.lineTo(px, py) : c.moveTo(px, py); });
+      c.stroke();
+      c.save();
+      c.translate(16, gy + gh / 2); c.rotate(-Math.PI / 2);
+      c.textAlign = 'center'; c.font = "600 11px Inter, sans-serif"; c.fillStyle = PAL.ink2;
+      c.fillText('morphogen (relative)', 0, 0);
+      c.restore();
+      /* fates */
+      const fy = gy + gh + 22, fh = Math.max(26, h - fy - 48);
+      fate.forEach((f, i) => { c.fillStyle = FATE_COL[f]; c.fillRect(X(i), fy, Math.ceil(cellW) + 0.5, fh); });
+      c.strokeStyle = '#2a3744'; c.lineWidth = 1; c.strokeRect(padL, fy, n * cellW, fh);
+      c.fillStyle = PAL.ink2; c.font = "600 11px Inter, sans-serif"; c.textAlign = 'left';
+      c.fillText('cell fate along the axis', padL, fy - 11);
+      /* position axis under the field */
+      c.font = "500 10.5px 'IBM Plex Mono', monospace"; c.textAlign = 'center';
+      for (let i = 0; i <= n; i += 30) {
+        c.fillStyle = PAL.ink3; c.fillText(String(i), X(i), fy + fh + 14);
+      }
+      c.fillStyle = PAL.ink2; c.font = "600 11px Inter, sans-serif";
+      c.fillText('cell position along the axis  →  source at the left', padL + n * cellW / 2, fy + fh + 32);
       const breaks = fate.reduce((s, f, i) => s + (i && f !== fate[i - 1] ? 1 : 0), 0);
       out4.set(`boundaries in the field: ${breaks}\n(three clean stripes means 2)`);
     });
     const out4 = readout();
-    f4.stage.append(el('div', { class: 'overlay', style: 'inset:10px 10px auto auto' }, out4));
+    out4.setAttribute('style', 'flex:1 1 100%');
     f4.controls.append(
+      out4,
       slider({ label: 'Gradient steepness', min: 1, max: 6, step: 0.1, value: 3.2, format: v => v.toFixed(1), oninput: v => { decay = v; c4.render(); } }),
       slider({ label: 'Noise', min: 0, max: 0.9, step: 0.02, value: 0, format: v => (v * 100).toFixed(0) + '%', oninput: v => { noise = v; c4.render(); } }),
       el('div', { class: 'ctl' }, el('span', { class: 'lab', text: 'Sharpening' }),

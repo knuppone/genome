@@ -1,7 +1,29 @@
 import {
-  el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout, canvas2d, quiz,
-  label, PAL, THREE, rng, cleanSeq
+  el, fig, makeViewer, slider, segmented, toggle, button, readout, canvas2d, quiz,
+  label, mat, PAL, THREE, rng, cleanSeq
 } from '../kit.js';
+
+/* Exact front-on framing. fitObject() in pdb.js samples every 11th vertex, which
+   on scenes built from boxes means the same few corners of every box and a
+   centre that drifts; a Box3 is exact here and counts the sprite labels, which
+   must not be clipped either. */
+function fitBox(api, obj, pad = 1.03) {
+  obj.updateWorldMatrix(true, true);
+  obj.traverse(o => { if (o.isInstancedMesh) o.computeBoundingBox(); });
+  const bb = new THREE.Box3().setFromObject(obj);
+  if (!isFinite(bb.min.x)) return;
+  const c = bb.getCenter(new THREE.Vector3());
+  const sz = bb.getSize(new THREE.Vector3());
+  const cam = api.camera, cv = api.renderer.domElement;
+  const w = cv.clientWidth || cv.width, h = cv.clientHeight || cv.height;
+  if (w && h) { cam.aspect = w / h; cam.updateProjectionMatrix(); }
+  const t = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+  const d = Math.max((sz.y / 2) / t, (sz.x / 2) / (t * Math.max(0.3, cam.aspect))) * pad + sz.z / 2;
+  cam.position.set(c.x, c.y, c.z + d);
+  api.controls.target.copy(c);
+  api.controls.update();
+  api.setHome();
+}
 
 /* ------------------------------------------------------------------ *
  * A deliberately small, hand-written sequence→track model.            *
@@ -134,6 +156,7 @@ export default {
     const f1 = fig({
       title: 'Why the input window keeps growing',
       hint: 'drag the window',
+      aspect: '16/5',
       legend: [['#2ee6c2', 'reachable from the promoter'], ['#2a3744', 'outside the window'], ['#ff4fa3', 'promoter']],
       note: 'The regulatory elements shown are placed at distances drawn from the broad, long-tailed distribution reported for enhancer–promoter links (median in the tens of kilobases, a long tail past a megabase), generated here with a fixed seed. Positions are illustrative, the distribution\'s shape is the point.'
     });
@@ -141,12 +164,12 @@ export default {
 
     let ctxKb = 196;
     const ctxOut = readout();
-    f1.stage.append(el('div', { class: 'overlay' }, ctxOut));
+    ctxOut.setAttribute('style', 'flex:1 1 100%');
     const elements = (() => {
       const r = rng(5);
       return Array.from({ length: 60 }, () => {
         const d = Math.exp(r() * Math.log(2000 / 2)) * 2 * (r() < 0.5 ? -1 : 1); // kb, log-uniform 2–2000
-        return { d, strength: 0.35 + r() * 0.65, y: (r() - 0.5) * 7 };
+        return { d, strength: 0.35 + r() * 0.65, y: (r() - 0.5) * 21 };
       });
     })();
     let ctxGroup = null;
@@ -160,40 +183,72 @@ export default {
       if (!api) return;
       if (ctxGroup) { api.scene.remove(ctxGroup); ctxGroup.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); }
       const g = new THREE.Group();
-      // genome axis
-      const axis = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, SPAN * 2, 8),
-        new THREE.MeshStandardMaterial({ color: 0x2a3744 }));
+
+      /* genome axis: a capsule, so both ends are round rather than open */
+      const BASE = -13.5;
+      const axis = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.2, SPAN * 2, 6, 14), mat(0x44566a, { rough: 0.5 }));
       axis.rotation.z = Math.PI / 2;
+      axis.position.y = BASE;
       g.add(axis);
-      // window slab
+
+      /* decade ticks — a log axis with no ticks on it is just a line */
+      const tickGeo = new THREE.CapsuleGeometry(0.1, 1.5, 4, 10);
+      const tickMat = mat(0x5a6d80, { rough: 0.6 });
+      [1, 10, 100, 1000].forEach(kb => {
+        [-1, 1].forEach(sgn => {
+          const t = new THREE.Mesh(tickGeo, tickMat);
+          t.position.set(xOf(sgn * kb), BASE - 1.2, 0);
+          g.add(t);
+          const txt = kb >= 1000 ? `${sgn < 0 ? '−' : '+'}1 Mb` : `${sgn < 0 ? '−' : '+'}${kb} kb`;
+          const l = label(txt, { color: PAL.ink3, size: 1.55 });
+          l.position.set(xOf(sgn * kb), BASE - 3.2, 0);
+          g.add(l);
+        });
+      });
+      const axLab = label('distance from the promoter  ·  log scale', { color: PAL.ink3, size: 1.7 });
+      axLab.position.set(0, BASE - 5.6, 0);
+      g.add(axLab);
+
+      /* window slab, with an outline so its edges are legible against the elements */
       const wx = xOf(ctxKb / 2) * 2;
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(wx, 11, 11),
-        new THREE.MeshStandardMaterial({ color: 0x2ee6c2, transparent: true, opacity: 0.09 }));
+      const slabGeo = new THREE.BoxGeometry(Math.max(0.6, wx), 27, 11);
+      const slab = new THREE.Mesh(slabGeo,
+        new THREE.MeshBasicMaterial({ color: 0x2ee6c2, transparent: true, opacity: 0.08, depthWrite: false }));
       g.add(slab);
-      const sphere = new THREE.SphereGeometry(1, 14, 12);
+      slab.add(new THREE.LineSegments(new THREE.EdgesGeometry(slabGeo),
+        new THREE.LineBasicMaterial({ color: 0x2ee6c2, transparent: true, opacity: 0.5 })));
+
+      const sphere = new THREE.SphereGeometry(1, 22, 16);
+      const inMat = mat(0x2ee6c2, { rough: 0.26, metal: 0.05, physical: true, clearcoat: 0.65 });
+      const outMat = mat(0x33424f, { rough: 0.8, metal: 0, env: 0.35 });
       let inside = 0;
       elements.forEach(e => {
         const on = Math.abs(e.d) <= ctxKb / 2;
         if (on) inside++;
-        const m = new THREE.Mesh(sphere, new THREE.MeshStandardMaterial({
-          color: on ? 0x2ee6c2 : 0x2a3744, roughness: 0.35,
-          emissive: on ? 0x0b5a4c : 0x000000
-        }));
-        m.position.set(xOf(e.d), e.y, 0);
-        m.scale.setScalar(0.35 + e.strength * 0.5);
+        const m = new THREE.Mesh(sphere, on ? inMat : outMat);
+        m.position.set(xOf(e.d), e.y + 0.8, 0);
+        m.scale.setScalar(0.55 + e.strength * 0.75);
         g.add(m);
       });
-      const promoter = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 8, 10),
-        new THREE.MeshStandardMaterial({ color: 0xff4fa3, emissive: 0x5a0d31 }));
+
+      /* the promoter: a capped column with its own label */
+      const promoter = new THREE.Mesh(new THREE.CapsuleGeometry(0.62, 24, 6, 18),
+        mat(0xff4fa3, { rough: 0.24, metal: 0.04, physical: true, clearcoat: 0.7, emissive: 0xff4fa3, emissiveIntensity: 0.3 }));
+      promoter.position.y = -1.3;
       g.add(promoter);
+      const pl = label('promoter', { color: '#ff4fa3', size: 1.8, weight: 700 });
+      pl.position.set(0, 12.6, 0);
+      g.add(pl);
+
       api.scene.add(g);
       ctxGroup = g;
-      fitView(api, 24, SPAN * 2.15);
+      fitBox(api, g, 1.03);
       const pct = (100 * inside / elements.length).toFixed(0);
       ctxOut.set(`window: ${ctxKb >= 1000 ? (ctxKb / 1000) + ' Mb' : ctxKb + ' kb'}\nelements inside: ${inside} / ${elements.length}  (${pct}%)\n` +
         (ctxKb <= 10 ? 'SpliceAI-scale' : ctxKb <= 131 ? 'Basenji-scale' : ctxKb <= 196 ? 'Enformer-scale' : ctxKb <= 524 ? 'Borzoi-scale' : 'AlphaGenome-scale'));
     }
-    f1.controls.append(slider({
+    f1.controls.append(ctxOut, slider({
       label: 'Input window', min: 1, max: 2000, step: 1, value: 196,
       format: v => v >= 1000 ? (v / 1000).toFixed(1) + ' Mb' : v + ' kb',
       oninput: v => { ctxKb = v; drawCtx(ctxView.api); }
@@ -202,7 +257,7 @@ export default {
       options: [['10', '10 kb'], ['131', '131 kb'], ['196', '196 kb'], ['524', '524 kb'], ['1000', '1 Mb']],
       onchange: v => { ctxKb = +v; ctxSlider.set(v); drawCtx(ctxView.api); }
     }));
-    const ctxSlider = f1.controls.firstChild;
+    const ctxSlider = f1.controls.children[1];
 
     w1.append(el('div', { class: 'prose' },
       el('p', { html: 'Doubling the window is not free. Attention costs O(L²), so a million-base input cannot simply be fed to a transformer over bases. The standard answer, and AlphaGenome\'s, is a convolutional tower that downsamples the sequence to a coarse representation, transformer layers that mix information globally at that coarse scale, and an upsampling path with skip connections that restores base resolution — a U-Net with a transformer waist. Downsampling is what makes the long range affordable; the skip connections are what keep single-base precision for things like splice sites.' })));
@@ -218,6 +273,7 @@ export default {
     const f2 = fig({
       title: 'A track landscape you can edit',
       hint: 'orbit · click a motif button · edit the sequence',
+      aspect: '16/9',
       note: '<strong>These tracks are not AlphaGenome output.</strong> They come from a 40-line heuristic written for this page — motif matches, GC content and a few smoothing kernels — running in your browser on a synthetic locus. A real model learns these relationships from millions of measured examples and is far subtler. What is faithful here is the shape of the problem: aligned base-resolution signals that all shift together when the sequence changes.'
     });
     w2.append(f2.root);
@@ -226,17 +282,17 @@ export default {
     let pred = predictTracks(locus);
     let trackGroup = null;
     const landOut = readout();
-    f2.stage.append(el('div', { class: 'overlay' }, landOut));
+    landOut.setAttribute('style', 'flex:1 1 100%');
 
+    let landRefit = null;
     const landView = makeViewer(ctx, f2.stage, {
-      camera: [0, 26, 52], minDistance: 20, maxDistance: 220, target: [0, 0, 0],
+      camera: [0, 26, 52], minDistance: 20, maxDistance: 240, target: [0, 0, 0],
       build(api) {
         drawLand(api);
-        api.controls.target.set(-4, 2, 0);
-        api.camera.position.set(-6, 26, 64);
-        api.controls.update();
-        api.setHome();
-      }
+        let t0 = 0, done = false;
+        landRefit = dt => { if (done) return; t0 += dt || 0.016; if (t0 > 0.4) { done = true; drawLand(api); } };
+      },
+      tick(api, dt) { if (landRefit) landRefit(dt); }
     });
 
     function drawLand(api) {
@@ -252,7 +308,9 @@ export default {
         const z = (ti - (TRACKS.length - 1) / 2) * 6;
         // ribbon of bars, drawn as one merged geometry via InstancedMesh
         const geo = new THREE.BoxGeometry(step * 0.92, 1, 3.2);
-        const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.4, emissive: new THREE.Color(color).multiplyScalar(0.12) }), L);
+        const mesh = new THREE.InstancedMesh(geo, mat(color, {
+          rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.5
+        }), L);
         const m4 = new THREE.Matrix4();
         for (let i = 0; i < L; i++) {
           const hgt = Math.max(0.04, (arr[i] / mx) * 7);
@@ -262,17 +320,59 @@ export default {
         mesh.instanceMatrix.needsUpdate = true;
         g.add(mesh);
         // baseline plate
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(W + 1, 0.12, 3.6),
-          new THREE.MeshStandardMaterial({ color: 0x131b24 }));
-        plate.position.set(0, -0.1, z);
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(W + 1, 0.3, 3.6),
+          mat(0x121a22, { rough: 0.95, env: 0.15 }));
+        plate.position.set(0, -0.15, z);
         g.add(plate);
-        const tag = label(shortName, { color, size: 1.9 });
-        tag.position.set(-W / 2 - 1.2, 1.2, z + 1.6);
+        const tag = label(shortName, { color, size: 2.1, weight: 700 });
+        tag.position.set(-W / 2 - 1.6, 0.9, z);
         tag.center.set(1, 0.5);
         g.add(tag);
       });
+
+      /* a coordinate rail in front of the stack: a track stack with no axis is
+         a picture, not a browser view */
+      const zFront = ((TRACKS.length - 1) / 2) * 6 + 5.2;
+      const rail = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, W, 4, 10), mat(0x44566a, { rough: 0.55 }));
+      rail.rotation.z = Math.PI / 2;
+      rail.position.set(0, 0, zFront);
+      g.add(rail);
+      const tickGeo = new THREE.CapsuleGeometry(0.1, 1.0, 4, 8);
+      const tickMat = mat(0x5a6d80, { rough: 0.6 });
+      const tickStep = L > 400 ? 100 : 50;
+      for (let bp = 0; bp <= L; bp += tickStep) {
+        const x = -W / 2 + bp * step;
+        const t = new THREE.Mesh(tickGeo, tickMat);
+        t.position.set(x, -0.9, zFront);
+        g.add(t);
+        const l = label(String(bp), { color: PAL.ink3, size: 1.7 });
+        l.position.set(x, -2.6, zFront);
+        g.add(l);
+      }
+      const axl = label('position in the locus (bp)', { color: PAL.ink3, size: 1.9 });
+      axl.position.set(0, -4.6, zFront);
+      g.add(axl);
+
+      /* the inferred TSS, marked once across the whole stack */
+      const tssX = -W / 2 + pred.tss * step;
+      const tssZ0 = -((TRACKS.length - 1) / 2) * 6 - 2;
+      const tss = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 0.1, zFront - tssZ0),
+        new THREE.MeshBasicMaterial({ color: '#ff4fa3', transparent: true, opacity: 0.55 }));
+      tss.position.set(tssX, 8.6, (zFront + tssZ0) / 2);
+      g.add(tss);
+      const tl = label('inferred TSS', { color: '#ff4fa3', size: 1.8, weight: 700 });
+      tl.position.set(tssX, 10.4, tssZ0 - 1.5);
+      g.add(tl);
+
       api.scene.add(g);
       trackGroup = g;
+      /* front-on first, then lift the camera so the six tracks separate in depth */
+      fitBox(api, g, 1.0);
+      const d = api.camera.position.z - api.controls.target.z;
+      api.camera.position.set(api.controls.target.x, api.controls.target.y + d * 0.52,
+        api.controls.target.z + d * 0.86);
+      api.controls.update(); api.setHome();
       const motifList = pred.found.slice(0, 10).map(f => `${f.label}@${f.pos}`).join(', ');
       landOut.set(`${L} bp synthetic locus · inferred TSS at ${pred.tss}\nmotifs found: ${pred.found.length}\n${motifList}`);
       seqBox.value = locus;
@@ -293,6 +393,7 @@ export default {
       drawLand(landView.api);
     };
     f2.controls.append(
+      landOut,
       el('div', { class: 'ctl', style: 'flex:1 1 320px' },
         el('span', { class: 'lab', text: 'Locus sequence' }), seqBox),
       el('div', { class: 'ctl' }, el('span', { class: 'lab', text: 'Edit the DNA' }),
@@ -315,7 +416,8 @@ export default {
 
     const f3 = fig({
       title: 'In silico saturation mutagenesis',
-      hint: 'click any column to see that base mutated',
+      hint: 'hover any column to read its three scores',
+      legend: [['#ff4d5e', 'signal falls'], ['#131b24', 'reference base · no change'], ['#2ee6c2', 'signal rises']],
       note: 'Again, the toy predictor, not AlphaGenome. Each cell is the predicted change in accessibility signal when that position is changed to that base — computed here by actually re-running the toy model for all 3 alternatives at every position (so roughly 1500 forward passes, which tells you something about why real saturation screens are compute-bound).',
       aspect: '16/7'
     });
@@ -324,7 +426,7 @@ export default {
     let satMode = 'atac';
     let satData = null, satHover = null;
     const satOut = readout();
-    f3.stage.append(el('div', { class: 'overlay' }, satOut));
+    satOut.setAttribute('style', 'flex:1 1 100%');
 
     function computeSat() {
       const base = predictTracks(locus);
@@ -350,12 +452,15 @@ export default {
       satData = { grid, ref, L };
     }
 
+    const TRACK_NAME = { atac: 'accessibility', rna: 'RNA coverage', cage: 'TSS / CAGE', splice: 'splice-site usage' };
+    const satGeom = { padL: 42, padT: 30, padB: 56, cw: 1, ch: 1 };
     const satCanvas = canvas2d(ctx, f3.stage, (c, w, h) => {
       c.clearRect(0, 0, w, h);
-      if (!satData) { c.fillStyle = PAL.ink3; c.font = "12px 'IBM Plex Mono', monospace"; c.fillText('press compute', 16, 24); return; }
-      const padL = 34, padT = 24, padB = 34;
+      if (!satData) { c.fillStyle = PAL.ink3; c.font = "12px 'IBM Plex Mono', monospace"; c.fillText('computing…', 16, 24); return; }
+      const padL = 42, padR = 16, padT = 30, padB = 56;
       const L = satData.L;
-      const cw = (w - padL - 12) / L, ch = (h - padT - padB) / 4;
+      const cw = (w - padL - padR) / L, ch = (h - padT - padB) / 4;
+      Object.assign(satGeom, { padL, padT, padB, cw, ch });
       let mx = 1e-6;
       satData.grid.forEach(col => col.forEach(v => { mx = Math.max(mx, Math.abs(v)); }));
       for (let i = 0; i < L; i++) {
@@ -367,21 +472,55 @@ export default {
           c.fillRect(padL + i * cw, padT + k * ch, Math.max(1, cw - 0.4), ch - 0.6);
         }
       }
+      /* row labels */
       c.fillStyle = PAL.ink3; c.font = "600 11px 'IBM Plex Mono', monospace";
       c.textAlign = 'right'; c.textBaseline = 'middle';
-      'ACGT'.split('').forEach((b, k) => c.fillText(b, padL - 6, padT + k * ch + ch / 2));
-      c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-      c.fillText('position along the locus  →', padL, h - 10);
+      'ACGT'.split('').forEach((b, k) => c.fillText(b, padL - 7, padT + k * ch + ch / 2));
+      c.save();
+      c.translate(13, padT + ch * 2); c.rotate(-Math.PI / 2);
+      c.textAlign = 'center'; c.font = "600 11px Inter, sans-serif"; c.fillStyle = PAL.ink2;
+      c.fillText('substituted base', 0, 0);
+      c.restore();
+      /* position ticks */
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.font = "500 10.5px 'IBM Plex Mono', monospace";
+      const tickStep = L > 400 ? 100 : 50;
+      for (let bp = 0; bp <= L; bp += tickStep) {
+        const x = padL + bp * cw;
+        c.strokeStyle = '#2a3744'; c.lineWidth = 1;
+        c.beginPath(); c.moveTo(x, padT + 4 * ch); c.lineTo(x, padT + 4 * ch + 5); c.stroke();
+        c.fillStyle = PAL.ink3; c.fillText(String(bp), x, padT + 4 * ch + 16);
+      }
+      c.fillStyle = PAL.ink2; c.font = "600 11px Inter, sans-serif";
+      c.fillText('position in the locus (bp)', padL + (w - padL - padR) / 2, padT + 4 * ch + 34);
+      /* title and colour key, the key drawn in the same ramp as the cells */
+      c.textAlign = 'left'; c.font = "600 12px Inter, sans-serif"; c.fillStyle = PAL.ink;
+      c.fillText(`predicted change in ${TRACK_NAME[satMode]} when one base is swapped`, padL, 14);
+      const kx = w - padR - 190, ky = 11, kw = 150, kh = 9;
+      for (let i = 0; i < kw; i++) {
+        const t = (i / (kw - 1)) * 2 - 1;
+        c.fillStyle = t < 0
+          ? `rgba(255,77,94,${Math.abs(t) * 0.95})`
+          : `rgba(46,230,194,${Math.abs(t) * 0.95})`;
+        c.fillRect(kx + i, ky - kh / 2, 1.2, kh);
+      }
+      c.font = "500 9.5px 'IBM Plex Mono', monospace"; c.fillStyle = PAL.ink3;
+      c.textAlign = 'right'; c.fillText(`−${(mx * 100).toFixed(0)}%`, kx - 6, ky);
+      c.textAlign = 'left'; c.fillText(`+${(mx * 100).toFixed(0)}%`, kx + kw + 6, ky);
       if (satHover != null) {
         c.strokeStyle = PAL.ink; c.lineWidth = 1.5;
         c.strokeRect(padL + satHover * cw - 1, padT - 2, Math.max(2, cw) + 2, ch * 4 + 4);
       }
     });
+    /* compute once up front: an empty panel waiting for a button press is a
+       worse first impression than the two hundred milliseconds this costs */
+    computeSat();
+    satOut.set(`${locus.length} positions × 3 alternatives · readout: ${TRACK_NAME[satMode]}\nhover a column for its three scores`);
+
     f3.stage.addEventListener('pointermove', ev => {
       if (!satData) return;
       const r = f3.stage.getBoundingClientRect();
-      const padL = 34, cw = (r.width - padL - 12) / satData.L;
-      const i = Math.floor((ev.clientX - r.left - padL) / cw);
+      const i = Math.floor((ev.clientX - r.left - satGeom.padL) / satGeom.cw);
       if (i < 0 || i >= satData.L) { satHover = null; satOut.set(''); satCanvas.render(); return; }
       satHover = i;
       const col = satData.grid[i];
@@ -390,11 +529,12 @@ export default {
       satCanvas.render();
     });
     f3.controls.append(
-      el('div', { class: 'btn-row' }, button('Compute all substitutions', () => { computeSat(); satCanvas.render(); }, { primary: true })),
+      satOut,
+      el('div', { class: 'btn-row' }, button('Recompute for the current sequence', () => { computeSat(); satCanvas.render(); }, { primary: true })),
       segmented({
         label: 'Read out which track', value: 'atac',
         options: [['atac', 'Accessibility'], ['rna', 'RNA'], ['cage', 'TSS'], ['splice', 'Splicing']],
-        onchange: v => { satMode = v; if (satData) { computeSat(); satCanvas.render(); } }
+        onchange: v => { satMode = v; computeSat(); satCanvas.render(); }
       }));
 
     /* ===================== 5. honesty ================================== */

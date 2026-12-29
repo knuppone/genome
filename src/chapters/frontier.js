@@ -1,5 +1,5 @@
 import {
-  el, fig, makeViewer, fitView, segmented, slider, canvas2d, quiz,
+  el, fig, makeViewer, segmented, slider, canvas2d, quiz,
   label, mat, groundGrid, PAL, THREE
 } from '../kit.js';
 import { CHAPTERS } from '../main.js';
@@ -131,50 +131,110 @@ export default {
     });
     w1.append(f1.root);
 
+    /* Exact front-on framing: fitObject() in pdb.js samples every 11th vertex,
+       which skews the centre on scenes of a few primitives. */
+    function fitBox(api, obj, pad = 1.03) {
+      obj.updateWorldMatrix(true, true);
+      const bb = new THREE.Box3().setFromObject(obj);
+      if (!isFinite(bb.min.x)) return;
+      const c = bb.getCenter(new THREE.Vector3());
+      const sz = bb.getSize(new THREE.Vector3());
+      const cam = api.camera, cv = api.renderer.domElement;
+      const w = cv.clientWidth || cv.width, h = cv.clientHeight || cv.height;
+      if (w && h) { cam.aspect = w / h; cam.updateProjectionMatrix(); }
+      const t = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+      const d = Math.max((sz.y / 2) / t, (sz.x / 2) / (t * Math.max(0.3, cam.aspect))) * pad + sz.z / 2;
+      cam.position.set(c.x, c.y, c.z + d);
+      api.controls.target.copy(c);
+      api.controls.update();
+      api.setHome();
+    }
+
+    /* Hand-placed number offsets. Several tasks sit within a sphere radius of
+       each other, so an automatic rule either collides or looks arbitrary. */
+    const TAG_OFF = [
+      [0, 3.0], [-2.7, 2.8], [-2.5, 2.6], [2.7, 2.8], [-2.7, 2.6], [0, 3.2],
+      [-2.9, 2.4], [2.5, 3.6], [-3.6, -2.4], [2.5, 2.8], [0, 3.2], [2.5, 2.8], [0.6, -3.4]
+    ];
     let markers = [];
+    let mapRefit = null;
     makeViewer(ctx, f1.stage, {
-      camera: [0, 0, 60], autoRotate: true, autoRotateSpeed: 0.3,
+      camera: [0, 0, 60],
       build(api) {
-        const SX = 11, SY = 26, SZ = 11;
-        const gx = v => (v - 2) * SX, gy = v => v * SY - 11, gz = v => (v - 0.5) * SZ * 2;
+        const SX = 13, SY = 30, SZ = 8;
+        const FLOOR = -13;
+        const gx = v => (v - 2) * SX, gy = v => v * SY + FLOOR, gz = v => (v - 0.5) * SZ * 2;
         const g = new THREE.Group();
-        g.add(groundGrid(78, 16, -12));
-        const sphere = new THREE.SphereGeometry(1, 20, 14);
+        const floor = groundGrid(42, 12, FLOOR);
+        g.add(floor);
+
+        /* a value axis on the left, so "how well it works" is a readable number
+           rather than a height you have to guess at */
+        const axMat = mat(0x44566a, { rough: 0.55 });
+        const axis = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, SY, 6, 12), axMat);
+        axis.position.set(gx(-0.55), gy(0.5), 0);
+        g.add(axis);
+        const tickGeo = new THREE.CapsuleGeometry(0.1, 1.1, 4, 8);
+        [0, 0.25, 0.5, 0.75, 1].forEach(v => {
+          const t = new THREE.Mesh(tickGeo, axMat);
+          t.rotation.z = Math.PI / 2;
+          t.position.set(gx(-0.55) - 0.75, gy(v), 0);
+          g.add(t);
+          const l = label(v.toFixed(2), { color: PAL.ink3, size: 1.9 });
+          l.center.set(1, 0.5);
+          l.position.set(gx(-0.55) - 1.8, gy(v), 0);
+          g.add(l);
+        });
+
+        const sphere = new THREE.SphereGeometry(1, 24, 18);
+        const dropGeo = new THREE.CylinderGeometry(0.085, 0.085, 1, 8);
         markers = TASKS.map((t, i) => {
           const col = t.y > 0.55 ? PAL.accent : t.y > 0.3 ? PAL.warn : '#ff4d5e';
-          const m = new THREE.Mesh(sphere, mat(col, { emissive: col, emissiveIntensity: 0.45 }));
+          const m = new THREE.Mesh(sphere, mat(col, {
+            rough: 0.26, metal: 0.05, physical: true, clearcoat: 0.6,
+            emissive: col, emissiveIntensity: 0.3
+          }));
           m.position.set(gx(t.x), gy(t.y), gz(t.z));
-          m.scale.setScalar(1.4);
+          m.scale.setScalar(1.5);
           m.userData = t;
           g.add(m);
-          const drop = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.06, 0.06, Math.max(0.1, m.position.y + 12), 6),
-            mat('#51606d', { transparent: true, opacity: 0.5, flat: true }));
-          drop.position.set(m.position.x, (m.position.y - 12) / 2, m.position.z);
+          const len = Math.max(0.2, m.position.y - FLOOR);
+          const drop = new THREE.Mesh(dropGeo,
+            mat(col, { rough: 0.7, transparent: true, opacity: 0.4, env: 0.3 }));
+          drop.scale.y = len;
+          drop.position.set(m.position.x, FLOOR + len / 2, m.position.z);
           g.add(drop);
-          const tag = label(String(i + 1), { color: PAL.ink, size: 1.9, weight: 700 });
-          tag.position.set(m.position.x, m.position.y + 2.6, m.position.z);
+          /* number tags alternate side so neighbouring markers do not collide */
+          const tag = label(String(i + 1), { color: PAL.ink, size: 2.2, weight: 800 });
+          const off = TAG_OFF[i] || [0, 2.8];
+          tag.position.set(m.position.x + off[0], m.position.y + off[1], m.position.z);
           g.add(tag);
           return m;
         });
-        const ax = (text, pos, size) => { const l = label(text, { color: PAL.ink3, size }); l.position.set(...pos); g.add(l); };
-        ax('molecule  →  cell  →  organism', [0, -14.4, 0], 3.4);
-        ax('front: hard to check   ·   back: blind tests exist', [0, -17.2, 0], 2.6);
-        ax('↑ how well it works', [-30, 10, 0], 2.8);
+
+        /* axis captions, placed below the floor so nothing sits on the data */
+        const cap = (text, y, size, color) => {
+          const l = label(text, { color, size });
+          l.position.set(0, y, gz(1) + 1.5);
+          g.add(l);
+        };
+        cap('molecule   →   cell   →   organism', FLOOR - 2.8, 2.7, PAL.ink2);
+        cap('near edge: no blind test   ·   far edge: blind tests exist', FLOOR - 5.2, 2.0, PAL.ink3);
+        const yl = label('↑ how well the field does it', { color: PAL.ink2, size: 1.9 });
+        yl.position.set(gx(-0.55) + 9, gy(1) + 4.2, 0);
+        g.add(yl);
+
         api.scene.add(g);
-        const box = new THREE.Box3().setFromObject(g);
-        const ctr = box.getCenter(new THREE.Vector3());
-        const size = box.getSize(new THREE.Vector3());
-        g.position.sub(ctr);
-        fitView(api, size.y * 1.06, size.x * 1.02);
-        const d = api.camera.position.z;          // tilt down a little so the floor reads as a floor
-        api.camera.position.set(0, d * 0.22, d * 0.97);
-        api.controls.update(); api.setHome();
+        const fit = () => fitBox(api, g, 1.02);
+        fit();
+        let t0 = 0, done = false;
+        mapRefit = dt => { if (done) return; t0 += dt || 0.016; if (t0 > 0.4) { done = true; fit(); } };
         api.hover(() => markers, hit => {
           const d = hit.object.userData;
           return `${TASKS.indexOf(d) + 1}. ${d.n}\n\n${d.t}`;
         });
-      }
+      },
+      tick(api, dt) { if (mapRefit) mapRefit(dt); }
     });
 
     f1.root.append(el('div', {
@@ -201,6 +261,7 @@ export default {
       title: 'Two consequences of an unrepresentative sample',
       hint: 'switch panel · drag the slider',
       aspect: '16/8',
+      legend: [[PAL.accent2, 'European ancestry'], [PAL.accent3, 'every other group'], [PAL.accent, 'polygenic-score accuracy (second panel)']],
       note: 'Left: approximate ancestry shares among participants in published GWAS, as reported in analyses of the GWAS Catalogue over roughly 2016–2021; the exact split depends on the snapshot and on whether studies or individuals are counted, so read the orders of magnitude. Right: an illustrative curve of the widely reported attenuation of polygenic score accuracy with genetic distance from the discovery cohort — a sketch of a documented effect, not a fit to a specific dataset.'
     });
     w2.append(f2.root);
@@ -209,10 +270,21 @@ export default {
     const c2 = canvas2d(ctx, f2.stage, (c, w, h) => {
       c.textBaseline = 'middle';
       if (panel === 'ancestry') {
-        const pad = { l: Math.min(190, w * 0.3), r: 70, t: 46, b: 30 };
+        const pad = { l: Math.min(190, w * 0.3), r: 70, t: 46, b: 46 };
         const W = Math.max(40, w - pad.l - pad.r);
         c.fillStyle = PAL.ink; c.font = "600 13.5px Inter, sans-serif"; c.textAlign = 'left';
         c.fillText('Ancestry of GWAS participants (approximate)', 14, 22);
+        /* a percentage scale behind the bars: without it "~80%" is a number
+           beside a bar rather than a length you can compare */
+        for (let v = 0; v <= 100.01; v += 20) {
+          const px = pad.l + W * v / 100;
+          c.strokeStyle = v === 0 ? '#36485a' : '#1a232c'; c.lineWidth = 1;
+          c.beginPath(); c.moveTo(px, pad.t - 8); c.lineTo(px, h - pad.b + 6); c.stroke();
+          c.fillStyle = PAL.ink3; c.font = "500 10.5px 'IBM Plex Mono', monospace"; c.textAlign = 'center';
+          c.fillText(v + '%', px, h - pad.b + 18);
+        }
+        c.fillStyle = PAL.ink2; c.font = "600 11px Inter, sans-serif"; c.textAlign = 'center';
+        c.fillText('share of participants', pad.l + W / 2, h - pad.b + 34);
         ANC.forEach((a, i) => {
           const rowH = (h - pad.t - pad.b) / ANC.length;
           const y = pad.t + i * rowH + rowH / 2, bh = Math.min(26, rowH - 8);
@@ -248,9 +320,21 @@ export default {
         c.beginPath(); c.arc(x(dist), y(f(dist)), 5.5, 0, 7); c.fill();
         c.font = "500 12px 'IBM Plex Mono', monospace"; c.textAlign = 'left';
         c.fillText(`${(f(dist) * 100).toFixed(0)}% of original accuracy`, Math.min(w - 190, x(dist) + 10), y(f(dist)) - 16);
+        c.strokeStyle = '#36485a'; c.lineWidth = 1;
+        c.beginPath(); c.moveTo(pad.l, y(0)); c.lineTo(w - pad.r, y(0)); c.stroke();
+        for (let d = 0; d <= 1.001; d += 0.25) {
+          c.beginPath(); c.moveTo(x(d), y(0)); c.lineTo(x(d), y(0) + 5); c.stroke();
+        }
+        c.save();
+        c.translate(15, pad.t + H / 2); c.rotate(-Math.PI / 2);
+        c.textAlign = 'center'; c.font = "600 11px Inter, sans-serif"; c.fillStyle = PAL.ink2;
+        c.fillText('accuracy, relative to the discovery cohort', 0, 0);
+        c.restore();
         c.fillStyle = PAL.ink3; c.font = "500 11.5px Inter, sans-serif"; c.textAlign = 'center';
-        c.fillText('same population as discovery cohort', x(0.13), h - 18);
-        c.fillText('genetically distant population', x(0.87), h - 18);
+        c.fillText('same population as discovery cohort', x(0.2), h - 16);
+        c.fillText('genetically distant population', x(0.84), h - 16);
+        c.fillStyle = PAL.ink2; c.font = "600 11px Inter, sans-serif";
+        c.fillText('genetic distance  →', x(0.5), h - 31);
       }
     });
     const distSlider = slider({

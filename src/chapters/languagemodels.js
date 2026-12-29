@@ -1,6 +1,6 @@
 import {
-  el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
-  canvas2d, quiz, rng, gauss, mat, label, PAL, AA_CLASS, CLASS_COLOR, HYDRO, THREE
+  el, fig, makeViewer, slider, segmented, toggle, button, readout,
+  canvas2d, quiz, rng, gauss, mat, label, glowSprite, PAL, AA_CLASS, CLASS_COLOR, HYDRO, THREE
 } from '../kit.js';
 
 /* ================================================================ data
@@ -17,6 +17,37 @@ const BG = (() => {
   return Object.fromEntries(AAS.map(a => [a, BG_PCT[a] / t]));
 })();
 const CHARGE = { D: -1, E: -1, K: 1, R: 1, H: 0.1 };
+
+/* Exact front-on framing. fitObject() in pdb.js samples every 11th vertex,
+   which on scenes built from boxes always picks the same three corners of
+   every box, so the solved distance comes out too far and the figure sits at
+   about two thirds of its frame. A Box3 is exact, and it counts the sprite
+   labels, which must not be clipped either. */
+function fitBox(api, obj, pad = 1.03) {
+  obj.updateWorldMatrix(true, true);
+  obj.traverse(o => { if (o.isInstancedMesh) o.computeBoundingBox(); });
+  const bb = new THREE.Box3().setFromObject(obj);
+  if (!isFinite(bb.min.x)) return;
+  const c = bb.getCenter(new THREE.Vector3());
+  const sz = bb.getSize(new THREE.Vector3());
+  const cam = api.camera, cv = api.renderer.domElement;
+  const w = cv.clientWidth || cv.width, h = cv.clientHeight || cv.height;
+  if (w && h) { cam.aspect = w / h; cam.updateProjectionMatrix(); }
+  const t = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+  const d = Math.max((sz.y / 2) / t, (sz.x / 2) / (t * Math.max(0.3, cam.aspect))) * pad + sz.z / 2;
+  cam.position.set(c.x, c.y, c.z + d);
+  api.controls.target.copy(c);
+  api.controls.update();
+  api.setHome();
+}
+
+/* the stage is not always at its final size on the frame a viewer is built,
+   so re-run the fit once, a few frames in */
+function refitter(api, obj, pad) {
+  fitBox(api, obj, pad);
+  let t = 0, done = false;
+  return dt => { if (done) return; t += dt || 0.016; if (t > 0.4) { done = true; fitBox(api, obj, pad); } };
+}
 
 /* a 28-residue window built around the Walker A / P-loop consensus.
    Motif positions spell GxxxxGKS (as in the GAGGVGKS of human KRAS);
@@ -134,18 +165,20 @@ export default {
     const f1 = fig({
       title: 'Masking one residue in a P-loop',
       hint: 'click a tile, or use the slider · drag to orbit',
-      aspect: '16/10',
+      aspect: '16/9',
       legend: [[CLASS_COLOR.hydrophobic, 'hydrophobic'], [CLASS_COLOR.aromatic, 'aromatic'], [CLASS_COLOR.polar, 'polar'],
       [CLASS_COLOR.acidic, 'acidic'], [CLASS_COLOR.basic, 'basic'], [CLASS_COLOR.special, 'G / P / C'],
-      [PAL.accent2, 'masked position · its true residue'], ['#cfe0ea', 'predicted probability']],
+      [PAL.accent2, 'masked position · its true residue'], ['#cfe0ea', 'predicted probability'],
+      [PAL.accent, 'surprise under 1.2 bits'], [PAL.accent3, 'surprise 1.2–3 bits'], [PAL.warn, 'surprise over 3 bits']],
       note: 'A transparent stand-in, not a neural network. The distribution is computed from approximate Swiss-Prot background frequencies combined with a hand-built position-specific preference for the Walker A / P-loop consensus <span class="m">GxxxxGKS</span>, weighted by how much of that motif is still visible in the unmasked context. A real model learns an equivalent (and far richer) function from hundreds of millions of sequences with no motif ever being specified. The 28-residue window is constructed: the eight motif positions spell the consensus, the flanks were drawn from the background frequencies with a fixed seed.'
     });
     w2.append(f1.root);
 
     const out1 = readout();
-    f1.stage.append(el('div', { class: 'overlay' }, out1));
+    out1.setAttribute('style', 'flex:1 1 100%');
 
     let tiles = [], probBars = [], probLabels = [], footLabels = [], surpBars = [], maskRing = null;
+    let scaleLabels = [], refit1 = null;
     const TW = 1.05, TGAP = 0.14, TSTEP = TW + TGAP;
     const ROW_W = LEN * TSTEP;
     const BAR_Y = -7.2, SURP_Y = 2.2, PSTEP = ROW_W / 21;
@@ -190,8 +223,10 @@ export default {
         const h = Math.max(0.03, (su / 4.4) * 2.2);
         b.scale.set(0.78, h, 0.78);
         b.position.y = SURP_Y + h / 2;
-        b.material.color.set(su < 1.2 ? PAL.accent : su < 3 ? PAL.accent3 : '#33424f');
+        b.material.color.set(su < 1.2 ? PAL.accent : su < 3 ? PAL.accent3 : PAL.warn);
       });
+
+      scaleLabels.forEach(([l, f]) => setLabel(l, `${(100 * pmax * f).toFixed(0)}%`, { color: PAL.ink3 }, 0.56));
 
       const bits = -Math.log2(Math.max(1e-9, p[seq[maskedI]]));
       const inMotif = maskedI >= MOTIF_AT && maskedI < MOTIF_AT + MOTIF.length;
@@ -248,6 +283,18 @@ export default {
         axis.position.y = BAR_Y; g.add(axis);
         const cap = label('P(residue | the rest of the window)', { color: PAL.ink3, size: 0.72 });
         cap.position.set(0, BAR_Y - 1.6, 0); g.add(cap);
+        /* a scale behind the bars: the bars are normalised to the top call,
+           so without tick values their heights are only a ranking */
+        for (let k = 1; k <= 4; k++) {
+          const y = BAR_Y + (k / 4) * 5.0;
+          const rule = new THREE.Mesh(new THREE.BoxGeometry(ROW_W, 0.035, 0.02),
+            new THREE.MeshBasicMaterial({ color: 0x24313e, transparent: true, opacity: 0.8 }));
+          rule.position.set(0, y, -0.5); g.add(rule);
+          const tl = label('0%', { color: PAL.ink3, size: 0.56 });
+          tl.center.set(1, 0.5);
+          tl.position.set(-ROW_W / 2 - 0.4, y, 0);
+          g.add(tl); scaleLabels.push([tl, k / 4]);
+        }
         const cap2 = label('surprise per position (bits)', { color: PAL.ink3, size: 0.72 });
         cap2.position.set(0, SURP_Y + 3.1, 0); g.add(cap2);
 
@@ -272,8 +319,9 @@ export default {
           const i = h.object.userData.i;
           return `position ${i + 1} · ${seq[i]} · ${surpriseOf(seq, i, { contextWeight }).toFixed(2)} bits`;
         });
-        fitView(api, 15.5, ROW_W + 2.4);
-      }
+        refit1 = refitter(api, g, 1.02);
+      },
+      tick(api, dt) { if (refit1) refit1(dt); }
     });
 
     const posSlider = slider({
@@ -282,6 +330,7 @@ export default {
       oninput: v => { maskedI = v - 1; refresh1(); }
     });
     f1.controls.append(
+      out1,
       posSlider,
       slider({
         label: 'context weight', min: 0, max: 1, step: 0.02, value: 1,
@@ -322,7 +371,7 @@ export default {
     const out2 = readout();
     out2.setAttribute('style', 'flex:1 1 100%');
     const cv2 = canvas2d(ctx, f2.stage, (c, w, h) => {
-      const padL = 60, padR = 14, padT = 26, padB = 46;
+      const padL = 60, padR = 14, padT = 26, padB = 58;
       const splitX = padL + (w - padL - padR) * 0.60;
       const gw = splitX - padL - 30, gh = h - padT - padB;
       const x0 = Math.log10(1e3), x1 = Math.log10(2e6);
@@ -348,9 +397,9 @@ export default {
       c.textAlign = 'left'; c.fillStyle = PAL.ink2; c.font = "600 10.5px Inter, sans-serif";
       c.fillText('relative cost per layer', padL, padT - 10);
       const curves = [
-        [PAL.accent2, v => Math.pow(v / 1e3, 2)],
-        [PAL.accent3, v => (v * Math.log2(v)) / (1e3 * Math.log2(1e3))],
-        [PAL.accent, v => v / 1e3]
+        [PAL.accent2, v => Math.pow(v / 1e3, 2), 'O(L\u00b2)'],
+        [PAL.accent3, v => (v * Math.log2(v)) / (1e3 * Math.log2(1e3)), 'O(L log L)'],
+        [PAL.accent, v => v / 1e3, 'O(L)']
       ];
       curves.forEach(([col, f]) => {
         c.strokeStyle = col; c.lineWidth = 2; c.beginPath();
@@ -361,9 +410,20 @@ export default {
         }
         c.stroke();
       });
+      /* name each curve where it ends, so the three slopes are readable
+         without crossing back to the legend */
+      c.font = "600 10.5px 'IBM Plex Mono', monospace"; c.textAlign = 'right';
+      curves.forEach(([col, f, tag], k) => {
+        const v = Math.pow(10, x1);
+        const py = Math.max(padT + 9, Math.min(padT + gh - 2, Y(f(v))));
+        c.fillStyle = col; c.fillText(tag, padL + gw - 3, py + (k === 2 ? 14 : -6));
+      });
       const lx = X(L);
       c.strokeStyle = PAL.warn; c.setLineDash([4, 4]); c.lineWidth = 1.5;
-      c.beginPath(); c.moveTo(lx, padT); c.lineTo(lx, padT + gh); c.stroke(); c.setLineDash([]);
+      c.beginPath(); c.moveTo(lx, padT + 2); c.lineTo(lx, padT + gh); c.stroke(); c.setLineDash([]);
+      c.fillStyle = PAL.warn; c.font = "600 10px 'IBM Plex Mono', monospace";
+      c.textAlign = lx > padL + gw * 0.7 ? 'right' : 'left';
+      c.fillText('your L', lx + (lx > padL + gw * 0.7 ? -4 : 4), padT + 8);
 
       // right panel: receptive field vs depth
       const rx = splitX + 40, rw = w - padR - rx;
@@ -383,18 +443,35 @@ export default {
         c.fillStyle = PAL.ink3; c.textAlign = 'right';
         c.fillText(e === 0 ? '1 bp' : `10${['', '', '\u00b2', '', '\u2074', '', '\u2076'][e]}`, rx - 6, py + 3);
       }
-      [[PAL.accent, rf], ['#73848f', plain]].forEach(([col, f]) => {
+      /* depth axis: without ticks the horizontal position means nothing */
+      c.strokeStyle = '#1e2832';
+      c.beginPath(); c.moveTo(rx, ry0 + rgh); c.lineTo(rx + rw, ry0 + rgh); c.stroke();
+      c.textAlign = 'center'; c.fillStyle = PAL.ink3;
+      c.font = "500 10px 'IBM Plex Mono', monospace";
+      for (let d = 2; d <= maxD; d += 2) {
+        const px = RX(d);
+        c.strokeStyle = '#2a3744';
+        c.beginPath(); c.moveTo(px, ry0 + rgh); c.lineTo(px, ry0 + rgh + 4); c.stroke();
+        c.fillText(String(d), px, ry0 + rgh + 15);
+      }
+      [[PAL.accent, rf, 'dilated'], ['#73848f', plain, 'plain']].forEach(([col, f, tag]) => {
         c.strokeStyle = col; c.lineWidth = 2; c.beginPath();
         for (let d = 1; d <= maxD; d++) { const px = RX(d), py = RY(f(d)); d === 1 ? c.moveTo(px, py) : c.lineTo(px, py); }
         c.stroke();
+        c.fillStyle = col; c.textAlign = 'right';
+        c.font = "600 10.5px 'IBM Plex Mono', monospace";
+        c.fillText(tag, RX(maxD) - 2, RY(f(maxD)) - 7);
       });
       const dx = RX(depth);
       c.fillStyle = PAL.accent; c.beginPath(); c.arc(dx, RY(rf(depth)), 4, 0, 7); c.fill();
-      c.fillStyle = PAL.ink3; c.textAlign = 'center';
-      c.fillText(`depth ${depth}`, dx, padT + gh + 15);
-      c.textAlign = 'left';
-      c.fillStyle = PAL.accent; c.fillText(`dilated ${rf(depth).toLocaleString()} bp`, rx, padT + gh + 31);
-      c.fillStyle = PAL.ink3; c.fillText(`\u00b7 plain ${plain(depth)} bp`, rx + 108, padT + gh + 31);
+      c.fillStyle = PAL.ink2; c.textAlign = 'center';
+      c.font = "600 10.5px Inter, sans-serif";
+      c.fillText('layers in the stack', rx + rw / 2, ry0 + rgh + 31);
+      c.textAlign = 'center';
+      c.font = "500 10px 'IBM Plex Mono', monospace";
+      c.fillStyle = PAL.accent;
+      c.fillText(`depth ${depth}: dilated ${rf(depth).toLocaleString()} bp \u00b7 plain ${plain(depth)} bp`,
+        rx + rw / 2, ry0 + rgh + 45);
     });
     function refresh2() {
       const pairs = L * L;
@@ -534,14 +611,15 @@ export default {
       hint: 'click a point · drag to orbit',
       aspect: '16/9',
       legend: FAMS.map(f => [f.col, f.name]).concat([
-        [PAL.ink, 'selected sequence'], ['#5fd3a6', 'neighbour, same family'], [PAL.accent2, 'neighbour, other family']]),
+        [PAL.ink, 'selected sequence'], ['#cfe0ea', 'link to a neighbour in the same family'],
+        [PAL.accent2, 'link to a neighbour in another family']]),
       note: 'The 168 sequences are <em>simulated</em>, with a fixed seed: four families, each one an ancestral sequence from which 42 descendants are derived by substituting at a per-sequence divergence level, more slowly inside the family motif, then trimming the ends. Everything after that is real computation on those strings — a 23-dimensional composition, hydropathy, charge and length feature vector, standardised; three principal components found here by power iteration; and ungapped percent identity at the best of 17 offsets, which is an approximation, not a true alignment. The representation is deliberately crude and alignment-free. A trained model\'s embedding is learned rather than hand-built, has hundreds of dimensions, and recovers relationships this one misses.'
     });
     w4.append(f3.root);
     const out3 = readout();
     out3.setAttribute('style', 'flex:1 1 100%');
     let colorBy = 'family', sel = 0, kNN = 8, showLinks = true, twilightOnly = false;
-    let pointMeshes = [], linkGroup = null, scene3 = null;
+    let pointMeshes = [], linkGroup = null, scene3 = null, refit3 = null, groupAll3 = null, selHalo = null;
 
     function colorFor(i) {
       const p = POP[i];
@@ -563,31 +641,56 @@ export default {
       pointMeshes.forEach((m, i) => {
         const hit = showLinks ? nbr.get(i) : null;
         const keep = !hit || !twilightOnly || (hit.id < 0.25 && hit.same);
+        /* neighbours keep their family colour and gain size and glow; the
+           same/other-family distinction is carried by the link, so no
+           highlight colour has to compete with a family colour */
+        /* focus and context: the clusters are tight, so the selected point
+           and its links are inside a crowd. Fading everything else is the
+           only way they can be seen at all. */
         if (i === sel) {
           m.material.color.set(PAL.ink);
-          m.scale.setScalar(2.1); m.material.emissiveIntensity = 1;
+          m.material.emissive.set(PAL.ink);
+          m.material.opacity = 1;
+          m.scale.setScalar(2.4); m.material.emissiveIntensity = 0.9;
         } else if (hit && keep) {
-          m.material.color.set(hit.same ? '#5fd3a6' : PAL.accent2);
-          m.scale.setScalar(1.6); m.material.emissiveIntensity = 0.7;
+          m.material.color.copy(colorFor(i));
+          m.material.emissive.copy(colorFor(i));
+          m.material.opacity = 1;
+          m.scale.setScalar(1.8); m.material.emissiveIntensity = 0.55;
         } else {
           m.material.color.copy(colorFor(i));
-          m.scale.setScalar(1); m.material.emissiveIntensity = 0.12;
+          m.material.emissive.copy(colorFor(i));
+          m.material.opacity = showLinks ? 0.4 : 1;
+          m.scale.setScalar(1); m.material.emissiveIntensity = 0.08;
         }
       });
 
       if (linkGroup) {
-        linkGroup.clear();
+        /* solid capsules, not THREE.Line: a one-pixel line disappears under
+           the tone mapping and at any distance, and reads as nothing at all */
+        linkGroup.children.slice().forEach(o => { o.geometry.dispose(); linkGroup.remove(o); });
         if (showLinks) {
+          const a = new THREE.Vector3(...COORDS[sel]);
           near.forEach((x, n) => {
             if (twilightOnly && !(ids[n] < 0.25 && POP[x.i].fam === POP[sel].fam)) return;
-            const geo = new THREE.BufferGeometry().setFromPoints([
-              new THREE.Vector3(...COORDS[sel]), new THREE.Vector3(...COORDS[x.i])]);
-            linkGroup.add(new THREE.Line(geo, new THREE.LineBasicMaterial({
-              color: POP[x.i].fam === POP[sel].fam ? '#5fd3a6' : PAL.accent2, transparent: true, opacity: 0.8
-            })));
+            const b = new THREE.Vector3(...COORDS[x.i]);
+            const dir = new THREE.Vector3().subVectors(b, a);
+            const len = Math.max(0.05, dir.length());
+            const same = POP[x.i].fam === POP[sel].fam;
+            const m = new THREE.Mesh(
+              new THREE.CapsuleGeometry(0.17, len, 4, 12),
+              mat(same ? '#cfe0ea' : PAL.accent2, {
+                rough: 0.35, metal: 0.05, emissive: same ? '#cfe0ea' : PAL.accent2,
+                emissiveIntensity: 0.75
+              }));
+            m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+            m.position.copy(a).add(b).multiplyScalar(0.5);
+            linkGroup.add(m);
           });
         }
       }
+
+      if (selHalo) { selHalo.position.set(...COORDS[sel]); selHalo.visible = true; }
 
       const same = near.filter(x => POP[x.i].fam === POP[sel].fam).length;
       const lo = Math.min(...ids), hi = Math.max(...ids);
@@ -603,14 +706,39 @@ export default {
       camera: [0, 0, 40], autoRotate: true, autoRotateSpeed: 0.35,
       build(api) {
         scene3 = api.scene;
-        const geo = new THREE.SphereGeometry(0.34, 14, 11);
+        /* everything framable goes in one group: fitting api.scene would
+           include the viewer's gradient backdrop and frame nothing useful */
+        groupAll3 = new THREE.Group();
+        api.scene.add(groupAll3);
+        const geo = new THREE.SphereGeometry(0.34, 18, 14);
         COORDS.forEach((p, i) => {
-          const m = new THREE.Mesh(geo, mat(FAMS[POP[i].fam].col, { rough: 0.3 }));
+          const m = new THREE.Mesh(geo, mat(FAMS[POP[i].fam].col, {
+            rough: 0.26, metal: 0.04, physical: true, clearcoat: 0.5,
+            emissive: FAMS[POP[i].fam].col, emissiveIntensity: 0.1,
+            transparent: true, opacity: 1
+          }));
           m.position.set(...p);
           m.userData.i = i;
-          pointMeshes.push(m); api.scene.add(m);
+          pointMeshes.push(m); groupAll3.add(m);
         });
-        linkGroup = new THREE.Group(); api.scene.add(linkGroup);
+        linkGroup = new THREE.Group(); groupAll3.add(linkGroup);
+        selHalo = glowSprite(PAL.ink, 3.4); groupAll3.add(selHalo);
+        /* a corner triad, so "projected" is visibly three axes and not a
+           picture with arbitrary orientation */
+        const triad = new THREE.Group();
+        const o = new THREE.Vector3(-11.5, -10.5, 0);
+        [['PC1', new THREE.Vector3(1, 0, 0)], ['PC2', new THREE.Vector3(0, 1, 0)], ['PC3', new THREE.Vector3(0, 0, 1)]]
+          .forEach(([nm, dir]) => {
+            const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 3.4, 4, 8),
+              mat('#44566a', { rough: 0.6, env: 0.4 }));
+            arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+            arm.position.copy(o).addScaledVector(dir, 1.7);
+            triad.add(arm);
+            const l = label(nm, { color: PAL.ink3, size: 1.0 });
+            l.position.copy(o).addScaledVector(dir, 4.2);
+            triad.add(l);
+          });
+        groupAll3.add(triad);
         refresh3();
         const ray = new THREE.Raycaster(), pt = new THREE.Vector2();
         const onDown = ev => {
@@ -627,8 +755,9 @@ export default {
           const i = h.object.userData.i;
           return `#${i + 1} · ${FAMS[POP[i].fam].name} · ${POP[i].seq.length} aa`;
         });
-        fitView(api, 21, 21);
-      }
+        refit3 = refitter(api, groupAll3, 1.03);
+      },
+      tick(api, dt) { if (refit3) refit3(dt); }
     });
     f3.controls.append(
       out3,
@@ -651,7 +780,7 @@ export default {
       title: 'A substitution matrix for one window',
       hint: 'hover the cells',
       aspect: '16/9',
-      legend: [[PAL.accent2, 'strongly depleted (< −2.5 bits)'], ['#7a5a7a', 'depleted'], ['#2a7f78', 'slightly depleted'], [PAL.accent, 'tolerated or favoured'], [PAL.ink, 'wild type']],
+      legend: [[PAL.accent2, 'under −2.5 bits'], ['#8e3d63', '−2.5 to −1'], ['#1d6b62', '−1 to −0.25'], [PAL.accent, 'above −0.25 bits'], [PAL.ink, 'wild type']],
       note: 'All 20 substitutions at all 28 positions of the constructed P-loop window, scored as log₂ P(mutant) − log₂ P(wild type) under the same hand-built stand-in used in the first figure — a conservation-and-chemistry model written in this file, <em>not</em> a trained language model and <em>not</em> a measurement. Real deep mutational scanning heatmaps look like this but are produced by making every variant in the lab, competing them in a pooled assay and sequencing the survivors (see <a href="#/sequencing">Reading DNA</a>). The near-uniform tryptophan and cysteine rows are not a bug: those residues are rare in the background distribution, so a likelihood ratio scores them negatively almost everywhere. Real zero-shot scores carry the same bias.'
     });
     w5.append(f4.root);
@@ -670,7 +799,7 @@ export default {
     computeScores();
     const geom = { ox: 0, oy: 0, cw: 0, ch: 0 };
     const cv4 = canvas2d(ctx, f4.stage, (c, w, h) => {
-      const padL = 26, padR = 14, padT = 14, padB = 48;
+      const padL = 30, padR = 14, padT = 26, padB = 56;
       const cw = (w - padL - padR) / LEN, ch = (h - padT - padB) / 20;
       Object.assign(geom, { ox: padL, oy: padT, cw, ch });
       for (let i = 0; i < LEN; i++) for (let r = 0; r < 20; r++) {
@@ -678,9 +807,12 @@ export default {
         const isWT = AAS[r] === WT[i];
         let col;
         if (isWT && showWT) col = '#e8eef4';
+        /* a diverging ramp that is monotonic in severity: bright teal for
+           tolerated, through a dark neutral, to bright pink for lethal. The
+           old middle step was a purple that read lighter than its neighbours. */
         else if (s >= -0.25) col = '#2ee6c2';
-        else if (s >= -1) col = '#2a7f78';
-        else if (s >= -2.5) col = '#7a5a7a';
+        else if (s >= -1) col = '#1d6b62';
+        else if (s >= -2.5) col = '#8e3d63';
         else col = '#ff4fa3';
         c.fillStyle = col;
         c.globalAlpha = (!isWT && s < cutoff) ? 1 : (isWT ? 1 : 0.55);
@@ -701,7 +833,14 @@ export default {
         }
       }
       c.fillStyle = PAL.ink3; c.font = "500 10.5px 'IBM Plex Mono', monospace";
-      c.fillText('wild-type sequence · teal underline = catalytic P-loop position', padL + (w - padL - padR) / 2, h - 5);
+      c.fillText('wild-type sequence · teal underline = catalytic P-loop position', padL + (w - padL - padR) / 2, h - 22);
+      /* position numbers every five residues, and the cutoff spelled out */
+      c.font = "500 9px 'IBM Plex Mono', monospace"; c.fillStyle = '#5c6b78';
+      for (let i = 4; i < LEN; i += 5) c.fillText(String(i + 1), padL + i * cw + cw / 2, h - 8);
+      c.textAlign = 'left'; c.fillStyle = PAL.ink2; c.font = "600 10.5px Inter, sans-serif";
+      c.fillText('substituted residue  ×  position in the window', padL, 13);
+      c.textAlign = 'right'; c.fillStyle = PAL.ink3; c.font = "500 10px 'IBM Plex Mono', monospace";
+      c.fillText(`cells at full opacity score below the ${cutoff.toFixed(1)} bit cutoff`, w - padR, 13);
     });
 
     function callFrac() {

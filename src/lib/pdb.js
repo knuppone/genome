@@ -118,7 +118,7 @@ export function radiusOf(res, center) {
    for the distance at which the outermost of them lands exactly on the frame edge,
    taking each point's own depth into account. Added for the structure chapters;
    nothing that already called fitView has to change. */
-function sampleWorldPoints(obj, stride = 11, sprites = true) {
+function sampleWorldPoints(obj, budget = 2000, sprites = true) {
   const out = [];
   obj.updateWorldMatrix(true, true);
   const p = new THREE.Vector3(), m = new THREE.Matrix4(), sc = new THREE.Vector3();
@@ -150,7 +150,12 @@ function sampleWorldPoints(obj, stride = 11, sprites = true) {
       }
       return;
     }
-    for (let i = 0; i < pos.count; i += stride) {
+    // Stride per geometry, never by a fixed step. A fixed stride of 11 over a box's 24
+    // vertices picks the same three corners of every box, so the sampled extent is
+    // nonsense and the solved distance came out around 30% too far on any figure built
+    // from primitives. Small geometries are now sampled whole.
+    const step = Math.max(1, Math.ceil(pos.count / budget));
+    for (let i = 0; i < pos.count; i += step) {
       out.push({ p: p.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).clone(), r: 0 });
     }
   });
@@ -163,7 +168,7 @@ function sampleWorldPoints(obj, stride = 11, sprites = true) {
    dominate the fit and shrink the subject, so pass {sprites:false} when a caption-length
    sprite is pushing everything else into the middle of the frame. */
 export function fitObject(api, obj, pad = 1.04, { sprites = true } = {}) {
-  const pts = sampleWorldPoints(obj, 11, sprites);
+  const pts = sampleWorldPoints(obj, 2000, sprites);
   if (!pts.length) return;
   const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
   const hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
