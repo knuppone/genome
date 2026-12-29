@@ -85,6 +85,16 @@ function buildSidebar() {
         el('span', { class: 'n', text: String(i).padStart(2, '0') }), title));
     });
   });
+  const reset = el('button', {
+    type: 'button', class: 'nav-reset',
+    text: 'Reset progress'
+  });
+  reset.addEventListener('click', () => {
+    if (!done.size) return;
+    done = new Set(); saveDone(); paintProgress();
+    document.querySelectorAll('.chapnav .btn.primary').forEach(b => { b.textContent = 'Mark chapter complete'; });
+  });
+  nav.append(el('div', { class: 'nav-foot' }, reset));
 }
 
 /* ---------- lifecycle ---------- */

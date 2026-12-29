@@ -355,7 +355,7 @@ export default {
       el('p', { html: 'Clustering is where interpretation enters. Louvain and Leiden community detection, the standard choices, take a resolution parameter; raise it and clusters subdivide, lower it and they merge. There is no setting that is correct in general, because "cell type" is not a property the data carry — it is a decision about how much difference counts as a difference. Real tissue contains discrete types, continuous activation states and transitional cells all at once, and a clustering forces all three into boxes.' })));
 
     const f3 = fig({
-      title: 'The same 520 cells, split three ways',
+      title: 'The same 520 cells, split as many ways as you like',
       hint: 'drag the resolution',
       aspect: '16/8',
       note: 'k-means++ run in the browser on the first five principal components of the simulated data. Louvain/Leiden behave differently in detail, but the lesson is the same: the number of clusters is set by a parameter, and every setting produces confident-looking marker genes.'
@@ -383,7 +383,10 @@ export default {
       assign.forEach((a, i) => { const t = TRUTH.cells[i].type; tab[a] = tab[a] || new Array(NTYPE).fill(0); tab[a][t]++; });
       let pure = 0;
       Object.values(tab).forEach(row => pure += Math.max(...row));
-      kOut.set(`resolution → ${kClust} clusters\ntrue types: ${NTYPE}\ncells in the majority type of their cluster: ${(100 * pure / NCELL).toFixed(0)}%`);
+      kOut.set(`resolution → ${kClust} clusters (true types: ${NTYPE})\n` +
+        `purity: ${(100 * pure / NCELL).toFixed(0)}% of cells sit in their cluster's majority type\n` +
+        (kClust > NTYPE ? 'over-splitting keeps purity high — it just invents distinctions' :
+          kClust < NTYPE ? 'under-splitting merges real types and purity falls' : 'matches the truth here'));
     });
     f3.controls.append(slider({
       label: 'Clustering resolution', min: 2, max: 15, step: 1, value: 4,

@@ -21,6 +21,70 @@ export default {
       el('p', { html: 'Given a reference genome, the first job is to find where each read came from. Exact string matching fails immediately: reads carry real variants, sequencing errors and adapter remnants, so almost nothing matches perfectly. Aligners therefore use <strong>seed and extend</strong> — find short exact matches (seeds), then do expensive gapped alignment only around them. The seed lookup has to work against 3.1 billion positions, which is where the <strong>FM-index</strong> comes in: the Burrows–Wheeler transform of the genome is a reversible permutation in which all occurrences of any substring sit in one contiguous block, so you can count matches by walking the query backwards one character at a time, in memory that fits on a laptop. That single data structure is why whole-genome alignment went from a cluster job to minutes.' }),
       el('p', { html: 'Every alignment comes with <strong>MAPQ</strong>, a Phred-scaled estimate that the read is in the wrong place. A read inside a recent segmental duplication aligns equally well to two loci, so MAPQ collapses to 0 — the base calls may be perfect while the position is a coin flip. Filtering on MAPQ is standard, and it silently deletes exactly the regions that are hardest and often most interesting: immune loci, recent duplications, satellite arrays. Paired ends rescue some of them, because the mate\'s unique position anchors the ambiguous read.' })));
 
+    /* --- MAPQ in a repeat --- */
+    const f0 = fig({
+      title: 'Two places this read could have come from',
+      hint: 'make the copies more similar and watch confidence collapse',
+      aspect: '16/6',
+      note: 'The alignment scores use a BWA-like scheme (+1 per match, −4 per mismatch) and MAPQ is derived from them with the standard approximation — the posterior over candidate loci is proportional to 10^(score/10), and MAPQ = −10 log₁₀(1 − P(best)). Real aligners add gap penalties and empirical calibration, but the collapse shown here is the real behaviour.'
+    });
+    w1.append(f0.root);
+    let mReadLen = 120, mDiv = 6, mPaired = false;
+    const mOut = readout();
+    f0.stage.append(el('div', { class: 'overlay' }, mOut));
+    const c0 = canvas2d(ctx, f0.stage, (c, w, h) => {
+      const pad = 40, W = w - pad * 2;
+      const y = h * 0.42;
+      c.fillStyle = '#131b24'; c.fillRect(pad, y - 10, W, 20);
+      const copies = [[0.12, 0.3], [0.58, 0.76]];        // repeat copies as fractions of the reference
+      copies.forEach(([a, b], i) => {
+        c.fillStyle = i ? 'rgba(122,162,255,.3)' : 'rgba(46,230,194,.3)';
+        c.fillRect(pad + a * W, y - 10, (b - a) * W, 20);
+        c.strokeStyle = i ? PAL.accent3 : PAL.accent; c.lineWidth = 1.4;
+        c.strokeRect(pad + a * W, y - 10, (b - a) * W, 20);
+        c.fillStyle = PAL.ink3; c.font = "500 11px 'IBM Plex Mono', monospace"; c.textAlign = 'center';
+        c.fillText(`repeat copy ${i + 1}`, pad + (a + b) / 2 * W, y + 28);
+      });
+      // mismatches between the copies, drawn on copy 2
+      const r2 = rng(404);
+      for (let i = 0; i < mDiv; i++) {
+        const t = 0.58 + r2() * 0.18;
+        c.fillStyle = PAL.warn; c.fillRect(pad + t * W - 1.5, y - 10, 3, 20);
+      }
+      // the read, drawn above copy 1 (its true origin)
+      const rw = (mReadLen / 1000) * W;
+      c.fillStyle = '#5a6a78'; c.fillRect(pad + 0.14 * W, y - 46, rw, 13);
+      c.fillStyle = PAL.ink2; c.font = "500 11px Inter, sans-serif"; c.textAlign = 'left';
+      c.fillText('read (true origin)', pad + 0.14 * W, y - 52);
+      if (mPaired) {
+        c.fillStyle = '#5a6a78'; c.fillRect(pad + 0.33 * W, y - 46, rw * 0.9, 13);
+        c.strokeStyle = '#3a4a58'; c.setLineDash([3, 3]);
+        c.beginPath(); c.moveTo(pad + 0.14 * W + rw, y - 40); c.lineTo(pad + 0.33 * W, y - 40); c.stroke(); c.setLineDash([]);
+        c.fillStyle = PAL.ink3; c.fillText('mate, in unique sequence', pad + 0.33 * W, y - 52);
+      }
+      // scores
+      const mmInRead = Math.round(mDiv * Math.min(1, mReadLen / 180));
+      const s1 = mReadLen;                                  // perfect match to true copy
+      const s2 = mReadLen - 5 * mmInRead;                   // +1 match → −4 mismatch = −5 per difference
+      const p1 = 10 ** (s1 / 10), p2 = 10 ** (s2 / 10);
+      let pBest = p1 / (p1 + p2);
+      let mapq = -10 * Math.log10(Math.max(1e-7, 1 - pBest));
+      if (mPaired) mapq = Math.min(60, mapq + 35);
+      mapq = Math.min(60, mapq);
+      c.textAlign = 'center'; c.font = "500 11px 'IBM Plex Mono', monospace";
+      c.fillStyle = PAL.accent; c.fillText(`score ${s1}`, pad + 0.21 * W, y + 48);
+      c.fillStyle = PAL.accent3; c.fillText(`score ${s2}  (${mmInRead} mismatch${mmInRead === 1 ? '' : 'es'})`, pad + 0.67 * W, y + 48);
+      mOut.set(
+        `read ${mReadLen} bp · copies differ by ${mDiv} bases per kb\n` +
+        `mismatches seen inside this read: ${mmInRead}\n` +
+        `MAPQ ${mapq.toFixed(0)}${mPaired ? '  (mate anchors the pair)' : ''} — ${mapq >= 20 ? 'placed confidently' : mapq >= 10 ? 'ambiguous' : 'unplaceable; most pipelines discard it'}`);
+    });
+    f0.controls.append(
+      slider({ label: 'Read length', min: 50, max: 300, step: 10, value: 120, format: v => v + ' bp', oninput: v => { mReadLen = v; c0.render(); } }),
+      slider({ label: 'Divergence between copies', min: 0, max: 15, step: 1, value: 6, format: v => v + ' / kb', oninput: v => { mDiv = v; c0.render(); } }),
+      el('div', { class: 'ctl' }, el('span', { class: 'lab', text: 'Paired end' }),
+        toggle({ label: 'Mate lands in unique sequence', onchange: v => { mPaired = v; c0.render(); } })));
+
     /* --- 3D pileup --- */
     const f1 = fig({
       title: 'A pileup, and the decision made from it',

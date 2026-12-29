@@ -60,6 +60,9 @@ a:hover{text-decoration-color:var(--accent)}
   .scrim{position:fixed;inset:var(--topbar-h) 0 0 0;background:#000b;z-index:34}
 }
 .scrim[hidden]{display:none}
+.nav-foot{margin-top:22px;padding:14px 12px 0;border-top:1px solid var(--line)}
+.nav-reset{font:500 12.5px/1 var(--sans);color:var(--ink-3);background:none;border:0;padding:6px 0;cursor:pointer}
+.nav-reset:hover{color:var(--accent-2)}
 .track-label{font:700 10.5px/1 var(--head);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3);padding:18px 12px 8px}
 .nav-link{display:flex;gap:10px;align-items:baseline;padding:8px 12px;border-radius:9px;color:var(--ink-2);text-decoration:none;font-size:14.4px}
 .nav-link:hover{background:var(--panel);color:var(--ink)}
