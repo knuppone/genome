@@ -27,8 +27,8 @@ function loopWhileVisible(ctx, node, fn) {
 const KNOWN_CLASS = {
   0: 'I — dies', 4: 'II — frozen', 8: 'I — dies', 18: 'III — chaotic', 22: 'III — chaotic',
   30: 'III — chaotic (used as a PRNG)', 45: 'III — chaotic', 54: 'IV — complex',
-  60: 'III — nested (Sierpinski-like)', 73: 'II — periodic', 90: 'III — nested (Sierpinski triangle)',
-  105: 'III — nested', 110: 'IV — complex, proven Turing-complete', 122: 'III — chaotic',
+  60: 'III — nested (Sierpinski-like)', 90: 'III — nested (Sierpinski triangle)',
+  110: 'IV — complex, proven Turing-complete', 122: 'III — chaotic',
   126: 'III — nested', 150: 'III — nested (XOR of three)', 184: 'II — traffic / particle conserving',
   250: 'II — simple growth', 254: 'I — fills', 255: 'I — fills'
 };

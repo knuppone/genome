@@ -110,7 +110,7 @@ export default {
     s1.append(w1);
     w1.append(el('div', { class: 'prose' },
       el('h2', { text: 'What a genome actually differs by' }),
-      el('p', { html: 'Sequence a person against the reference and you find a predictable catalogue. Most numerous by far are <strong>single-nucleotide variants</strong>, then short <strong>insertions and deletions</strong>, then a much smaller number of larger rearrangements that nonetheless account for more differing base pairs in total than all the SNVs combined. Any two unrelated people differ at roughly 0.1% of positions by substitution, but closer to 0.5–1% once structural differences are counted.' })),
+      el('p', { html: 'Sequence a person against the reference and you find a predictable catalogue. Most numerous by far are <strong>single-nucleotide variants</strong>, then short <strong>insertions and deletions</strong>, then a much smaller number of larger rearrangements that nonetheless account for more differing base pairs in total than all the SNVs combined. Any two unrelated people differ at roughly 0.1% of positions by substitution, but around 0.5% of the genome once insertions, deletions and other structural differences are counted — a figure that moves with how insertions are ascertained.' })),
       el('div', { class: 'bars' },
         barRow('SNVs', 4600000, 4600000, '≈ 4.6 million'),
         barRow('Short indels (<50 bp)', 700000, 4600000, '≈ 700 000'),
@@ -280,7 +280,7 @@ export default {
     const f2 = fig({
       title: 'One cell dividing, mutations accumulating',
       hint: 'grow the lineage · give one clone an advantage',
-      legend: [['#3d8bff', 'no driver'], [PAL.accent2, 'carries a driver mutation'], [PAL.warn, 'passenger mutations (size)']],
+      legend: [['#3d8bff', 'no driver'], [PAL.accent2, 'carries a driver mutation'], [PAL.warn, 'passenger burden — shown by bead size, not colour']],
       note: 'A branching-process simulation (deterministic seed): each division adds Poisson-distributed passenger mutations, and a driver — if enabled — gives its clone a higher division probability. Bead size encodes mutation burden. Illustrative; real clonal dynamics involve many more cells and competition between drivers.'
     });
     w2.append(f2.root);
@@ -446,7 +446,7 @@ export default {
     w3.append(el('div', { class: 'prose' },
       el('h3', { text: 'Interpretation, and the variant of uncertain significance' }),
       el('p', { html: 'Clinical classification follows ACMG-style rules that weigh independent lines of evidence: how often the variant appears in population databases such as gnomAD, whether the position is conserved across species, whether it is a known loss-of-function class, whether it segregates with disease in families, whether functional assays show an effect, and what computational predictors say. The verdict is one of five: pathogenic, likely pathogenic, <strong>uncertain significance</strong>, likely benign, benign.' }),
-      el('p', { html: 'The uncomfortable fact is how many land in the middle. Most missense variants ever observed are <strong>VUS</strong> — not enough evidence either way. That is the practical motivation behind both deep mutational scanning (measure every possible variant of a gene in an assay) and structure- and sequence-based predictors. When you read the AlphaFold and AlphaGenome chapters, this is the problem they are aimed at: converting "we have never seen this change before" into a calibrated estimate.' })),
+      el('p', { html: 'The uncomfortable fact is how many land in the middle. Most missense variants that have been <em>classified</em> in ClinVar come back as a <strong>variant of uncertain significance</strong> — not enough evidence either way — and the great majority of missense variants seen in sequencing have never been classified at all. That is the practical motivation behind both deep mutational scanning (measure every possible variant of a gene in an assay) and structure- and sequence-based predictors. When you read the AlphaFold and AlphaGenome chapters, this is the problem they are aimed at: converting "we have never seen this change before" into a calibrated estimate.' })),
       el('div', { class: 'callout warn' },
         el('h4', { text: 'Reference bias' }),
         el('p', { html: 'Everything above is phrased as "differs from the reference" — but the reference is a mosaic stitched from a small number of donors, with most of it from a single individual, and it represents the diversity of human populations very unevenly. It is now being supplemented by a <strong>pangenome</strong> of many assemblies. Variants absent from the reference are systematically harder to detect, which has made some populations look less variable than they are. The measurement shapes the catalogue.' })));

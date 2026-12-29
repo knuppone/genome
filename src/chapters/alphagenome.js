@@ -139,7 +139,7 @@ export default {
     });
     w1.append(f1.root);
 
-    let ctxKb = 200;
+    let ctxKb = 196;
     const ctxOut = readout();
     f1.stage.append(el('div', { class: 'overlay' }, ctxOut));
     const elements = (() => {
@@ -191,15 +191,15 @@ export default {
       fitView(api, 24, SPAN * 2.15);
       const pct = (100 * inside / elements.length).toFixed(0);
       ctxOut.set(`window: ${ctxKb >= 1000 ? (ctxKb / 1000) + ' Mb' : ctxKb + ' kb'}\nelements inside: ${inside} / ${elements.length}  (${pct}%)\n` +
-        (ctxKb <= 10 ? 'SpliceAI-scale' : ctxKb <= 131 ? 'Basenji-scale' : ctxKb <= 200 ? 'Enformer-scale' : ctxKb <= 524 ? 'Borzoi-scale' : 'AlphaGenome-scale'));
+        (ctxKb <= 10 ? 'SpliceAI-scale' : ctxKb <= 131 ? 'Basenji-scale' : ctxKb <= 196 ? 'Enformer-scale' : ctxKb <= 524 ? 'Borzoi-scale' : 'AlphaGenome-scale'));
     }
     f1.controls.append(slider({
-      label: 'Input window', min: 1, max: 2000, step: 1, value: 200,
+      label: 'Input window', min: 1, max: 2000, step: 1, value: 196,
       format: v => v >= 1000 ? (v / 1000).toFixed(1) + ' Mb' : v + ' kb',
       oninput: v => { ctxKb = v; drawCtx(ctxView.api); }
     }), segmented({
-      label: 'Jump to', value: '200',
-      options: [['10', '10 kb'], ['131', '131 kb'], ['200', '196 kb'], ['524', '524 kb'], ['1000', '1 Mb']],
+      label: 'Jump to', value: '196',
+      options: [['10', '10 kb'], ['131', '131 kb'], ['196', '196 kb'], ['524', '524 kb'], ['1000', '1 Mb']],
       onchange: v => { ctxKb = +v; ctxSlider.set(v); drawCtx(ctxView.api); }
     }));
     const ctxSlider = f1.controls.firstChild;

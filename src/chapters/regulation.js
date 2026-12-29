@@ -500,7 +500,7 @@ export default {
     w4.append(el('div', { class: 'grid', style: 'margin:22px 0 8px' },
       card('~1 600', 'human transcription factors', 'Roughly 8% of all human genes code for a sequence-specific DNA-binding factor. Combinations, not individual factors, specify cell types.'),
       card('~1 Mb', 'classic long-range enhancer', 'The ZRS limb enhancer of SHH acts from about a megabase away, across other genes. Distance along the sequence says little about what regulates what.'),
-      card('6–20 bits', 'typical motif information', 'Short motifs are everywhere by chance; long CTCF-like motifs are far rarer, though still present thousands of times. Information content predicts how much extra evidence you need.'),
+      card('8–16 bits', 'typical motif information', 'Most curated vertebrate motifs land in this range. Short motifs are everywhere by chance; long CTCF-like motifs are far rarer, though still present thousands of times. Information content predicts how much extra evidence you need.'),
       card('seconds', 'TF residence time scale', 'Most factors sit on DNA for seconds, not hours. Regulation is a steady-state of rapid binding and unbinding, not a permanent switch.')),
       el('div', { class: 'callout' },
         el('h4', { text: 'What this means for models' }),

@@ -6,7 +6,7 @@ import { loadStructure, contactMap, trace, ribbon, centerOf, radiusOf, COLOR_MOD
 
 export default {
   title: 'AlphaFold',
-  lede: 'In 2020 a neural network predicted protein structures about as accurately as an experiment measures them, and a fifty-year-old problem stopped being the bottleneck. This chapter takes the method apart: where the signal comes from, what the architecture does with it, and — running live below — how much of a fold you can recover from nothing but a map of which residues touch.',
+  lede: 'In 2020 a neural network predicted protein structures accurately enough that, for many proteins, the prediction became a reasonable substitute for an experiment — and a fifty-year-old problem stopped being the bottleneck. This chapter takes the method apart: where the signal comes from, what the architecture does with it, and — running live below — how much of a fold you can recover from nothing but a map of which residues touch.',
   questions: ['Where does the information come from?', 'What is the Evoformer doing?', 'How much does a contact map determine?', 'When should you distrust a prediction?'],
 
   async render(root, ctx) {
@@ -97,7 +97,7 @@ export default {
       title: 'Folding from contacts alone, live',
       hint: 'press run · orbit the result',
       legend: [['#2ee6c2', 'reconstructed from contacts'], ['#7aa2ff', 'experimental structure']],
-      note: 'Gradient descent on Cα coordinates, running in your browser. While the experimental overlay is on, the reconstruction is superposed onto it each frame; RMSD is reported after that superposition, and the mirror image is tested too, because a contact map has no handedness — a point worth remembering when you read about contact-based methods.'
+      note: 'Gradient descent on Cα coordinates, running in your browser. While the experimental overlay is on, the reconstruction is superposed onto it each frame; RMSD is reported after that superposition, and the mirror image is tested too, because a contact map has no handedness. When the readout says the mirror fits better, the chain you are looking at is the reflected reconstruction — which is the point worth remembering about contact-based methods.'
     });
     w2.append(f2.root);
 
