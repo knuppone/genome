@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Genome Atlas</title>
+<meta name="claude:search" content="An interactive 3D course on genomes, from DNA chemistry and gene expression to protein folding, AlphaFold, AlphaGenome, cellular automata and gene regulatory networks. Every chapter pairs written explanation with a WebGL model you can orbit, scrub and edit: helices built from your own sequence, a ribosome you can step through, a protein you can recolour by confidence. Also known as a genomics tutorial, molecular biology explainer, or bioinformatics course.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="An interactive 3D course on the genome: from base pairing to AlphaFold, AlphaGenome, and the computational biology built on top of them.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23070a0e'/%3E%3Cpath d='M10 4c0 8 12 8 12 16S10 28 10 28' stroke='%232ee6c2' stroke-width='2.4' fill='none'/%3E%3Cpath d='M22 4c0 8-12 8-12 16s12 8 12 8' stroke='%23ff4fa3' stroke-width='2.4' fill='none'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700;800&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./assets/app.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.js" } }
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <button id="navToggle" class="icon-btn" aria-label="Open chapter list" aria-expanded="false">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
+  </button>
+  <a class="brand" href="#/">
+    <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
+      <path d="M10 3c0 8.5 12 8.5 12 13s-12 4.5-12 13" stroke="var(--accent)" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+      <path d="M22 3c0 8.5-12 8.5-12 13s12 4.5 12 13" stroke="var(--accent-2)" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+    </svg>
+    <span>Genome&nbsp;Atlas</span>
+  </a>
+  <div class="topbar-right">
+    <div class="progress-mini" title="Chapters marked done">
+      <span id="progressText">0 / 0</span>
+      <span class="progress-track"><span id="progressFill" class="progress-fill"></span></span>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <nav id="sidebar" class="sidebar" aria-label="Chapters"></nav>
+  <div id="scrim" class="scrim" hidden></div>
+  <main id="main" tabindex="-1"></main>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+<noscript><p style="padding:24px">This course is built from live 3D models, so it needs JavaScript enabled.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,93 @@
+{
+ "source": "AlphaFold DB API (alphafold.ebi.ac.uk/api/prediction/<acc>), fetched 2026-12-29",
+ "entries": [
+  {
+   "acc": "P37840",
+   "name": "Alpha-synuclein (SNCA)",
+   "len": 140,
+   "mean_plddt": 75.19,
+   "very_low": 0.129,
+   "low": 0.243,
+   "confident": 0.336,
+   "very_high": 0.293,
+   "model_date": "2025-08-01"
+  },
+  {
+   "acc": "P04637",
+   "name": "p53 (TP53)",
+   "len": 393,
+   "mean_plddt": 75.06,
+   "very_low": 0.298,
+   "low": 0.104,
+   "confident": 0.071,
+   "very_high": 0.527,
+   "model_date": "2025-08-01"
+  },
+  {
+   "acc": "P0CG48",
+   "name": "Polyubiquitin-C (UBC)",
+   "len": 685,
+   "mean_plddt": 88.62,
+   "very_low": 0.004,
+   "low": 0.041,
+   "confident": 0.384,
+   "very_high": 0.571,
+   "model_date": "2025-08-01"
+  },
+  {
+   "acc": "P68871",
+   "name": "Haemoglobin subunit beta (HBB)",
+   "len": 147,
+   "mean_plddt": 97.19,
+   "very_low": 0.0,
+   "low": 0.007,
+   "confident": 0.02,
+   "very_high": 0.973,
+   "model_date": "2025-08-01"
+  },
+  {
+   "acc": "P38398",
+   "name": "BRCA1",
+   "len": 1863,
+   "mean_plddt": 41.59,
+   "very_low": 0.804,
+   "low": 0.022,
+   "confident": 0.063,
+   "very_high": 0.111,
+   "model_date": "2025-08-01"
+  },
+  {
+   "acc": "P01308",
+   "name": "Insulin (INS)",
+   "len": 110,
+   "mean_plddt": 52.91,
+   "very_low": 0.509,
+   "low": 0.364,
+   "confident": 0.127,
+   "very_high": 0.0,
+   "model_date": "2025-08-01"
+  },
+  {
+   "acc": "Q9NQ94",
+   "name": "A1CF",
+   "len": 594,
+   "mean_plddt": 68.81,
+   "very_low": 0.347,
+   "low": 0.032,
+   "confident": 0.268,
+   "very_high": 0.354,
+   "model_date": "2025-08-01"
+  },
+  {
+   "acc": "P42336",
+   "name": "PIK3CA",
+   "len": 1068,
+   "mean_plddt": 92.38,
+   "very_low": 0.011,
+   "low": 0.05,
+   "confident": 0.117,
+   "very_high": 0.822,
+   "model_date": "2025-08-01"
+  }
+ ]
+}

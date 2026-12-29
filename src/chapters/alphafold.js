@@ -1,0 +1,522 @@
+import {
+  el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout, canvas2d, quiz,
+  PAL, THREE, rng
+} from '../kit.js';
+import { loadStructure, contactMap, trace, ribbon, centerOf, radiusOf, COLOR_MODES } from '../lib/pdb.js';
+
+export default {
+  title: 'AlphaFold',
+  lede: 'In 2020 a neural network predicted protein structures about as accurately as an experiment measures them, and a fifty-year-old problem stopped being the bottleneck. This chapter takes the method apart: where the signal comes from, what the architecture does with it, and — running live below — how much of a fold you can recover from nothing but a map of which residues touch.',
+  questions: ['Where does the information come from?', 'What is the Evoformer doing?', 'How much does a contact map determine?', 'When should you distrust a prediction?'],
+
+  async render(root, ctx) {
+    /* ===================== 1. the problem and the signal ================= */
+    const s1 = el('section', { class: 'band' });
+    const w1 = el('div', { class: 'wrap' });
+    s1.append(w1);
+    w1.append(el('div', { class: 'prose' },
+      el('h2', { text: 'The problem, stated precisely' }),
+      el('p', { html: 'Input: a string over 20 letters. Output: three coordinates for every heavy atom — for a 300-residue protein, roughly 7000 numbers that must simultaneously satisfy bond geometry, Ramachandran preferences, a buried hydrophobic core and the chemistry of every side chain. Accuracy is scored by GDT_TS (the percentage of residues within a distance cut-off of the experimental positions after superposition) or by Cα RMSD in ångströms. The field benchmarked itself every two years at CASP, where targets are structures that have been solved but not yet published — a genuine blind test, which is rarer in biology machine learning than it should be.' }),
+      el('p', { html: 'Progress was slow for decades and then abrupt. At CASP13 (2018) the best median GDT_TS was in the high 50s; at <strong>CASP14 (2020) AlphaFold2 reached a median around 92</strong>, which is within the range where two experimental structures of the same protein disagree with each other. The AlphaFold Protein Structure Database now holds predictions for over 200 million sequences, essentially all of UniProt. AlphaFold3 (2024) extended the approach to complexes with nucleic acids, ligands and modifications using a diffusion-based structure head instead of the original one.' }),
+      el('h3', { text: 'Where the information actually comes from' }),
+      el('p', { html: 'The crucial input is not the single sequence. It is the <strong>multiple sequence alignment</strong>: thousands of homologues of your protein from across the tree of life. Evolution has been running a mutational experiment for billions of years, and the surviving variants carry a record of the constraints. If two residues are in contact, a destabilising mutation at one is often rescued by a compensating mutation at the other — so the two columns of the alignment <strong>co-vary</strong>. Extract those couplings and you have a noisy map of which parts of the chain touch.' }),
+      el('p', { html: 'This was known before AlphaFold: direct-coupling analysis in the 2010s could already produce usable contact maps, and the critical statistical trick was to separate <em>direct</em> from <em>indirect</em> coupling. If A touches B and B touches C, then A and C will appear correlated even though they never touch. Plain correlation is full of such transitive ghosts; methods like DCA invert the covariance matrix to strip them out. AlphaFold learned to do the equivalent inside the network, and then went much further — it stopped predicting contacts as an intermediate output and trained end to end on the coordinates themselves.' })));
+
+    const fCo = fig({
+      title: 'Direct versus indirect coupling',
+      hint: 'move the slider',
+      note: 'A deliberately tiny illustration: three positions with known direct couplings (A–B and B–C), simulated 4000 times with a deterministic generator. The correlation between A and C appears purely because both are coupled to B. Partial correlation (correlation conditioned on B) removes it — the same idea that made contact prediction work before deep learning.',
+      aspect: '16/7'
+    });
+    w1.append(fCo.root);
+    let couple = 0.8;
+    const coOut = readout();
+    fCo.stage.append(el('div', { class: 'overlay' }, coOut));
+    const coCanvas = canvas2d(ctx, fCo.stage, (c, w, h) => drawCoupling(c, w, h));
+    fCo.controls.append(slider({
+      label: 'Coupling strength A–B and B–C', min: 0, max: 0.98, step: 0.02, value: 0.8,
+      format: v => v.toFixed(2), oninput: v => { couple = v; coCanvas.render(); }
+    }));
+
+    function drawCoupling(c, w, h) {
+      // simulate a 3-variable chain A -> B -> C with a fixed seed
+      const r = rng(7);
+      const n = 4000;
+      const A = [], B = [], C = [];
+      const g = () => { let s = 0; for (let k = 0; k < 6; k++) s += r(); return (s - 3) / 1.22; };
+      for (let i = 0; i < n; i++) {
+        const a = g();
+        const b = couple * a + Math.sqrt(1 - couple * couple) * g();
+        const cc = couple * b + Math.sqrt(1 - couple * couple) * g();
+        A.push(a); B.push(b); C.push(cc);
+      }
+      const corr = (X, Y) => {
+        const m = Z => Z.reduce((s, v) => s + v, 0) / Z.length;
+        const mx = m(X), my = m(Y);
+        let sxy = 0, sxx = 0, syy = 0;
+        for (let i = 0; i < X.length; i++) { const dx = X[i] - mx, dy = Y[i] - my; sxy += dx * dy; sxx += dx * dx; syy += dy * dy; }
+        return sxy / Math.sqrt(sxx * syy);
+      };
+      const rAB = corr(A, B), rBC = corr(B, C), rAC = corr(A, C);
+      // partial correlation of A,C given B
+      const pAC = (rAC - rAB * rBC) / Math.sqrt((1 - rAB * rAB) * (1 - rBC * rBC));
+      // draw: three nodes and the measured edges
+      const cx = w / 2, cy = h / 2;
+      const nodes = [[cx - w * 0.26, cy, 'A'], [cx, cy - h * 0.2, 'B'], [cx + w * 0.26, cy, 'C']];
+      const edge = (i, j, val, dashed) => {
+        c.lineWidth = 1 + Math.abs(val) * 9;
+        c.strokeStyle = dashed ? '#ff4fa3' : '#2ee6c2';
+        c.globalAlpha = 0.25 + 0.6 * Math.abs(val);
+        c.setLineDash(dashed ? [6, 5] : []);
+        c.beginPath(); c.moveTo(nodes[i][0], nodes[i][1]); c.lineTo(nodes[j][0], nodes[j][1]); c.stroke();
+        c.setLineDash([]); c.globalAlpha = 1;
+        c.fillStyle = dashed ? '#ff4fa3' : '#2ee6c2';
+        c.font = "600 12px 'IBM Plex Mono', monospace"; c.textAlign = 'center';
+        c.fillText(val.toFixed(2), (nodes[i][0] + nodes[j][0]) / 2, (nodes[i][1] + nodes[j][1]) / 2 - 8);
+      };
+      edge(0, 1, rAB); edge(1, 2, rBC); edge(0, 2, rAC, true);
+      nodes.forEach(([x, y, lab]) => {
+        c.fillStyle = '#0e141b'; c.strokeStyle = '#2a3744'; c.lineWidth = 2;
+        c.beginPath(); c.arc(x, y, 26, 0, 7); c.fill(); c.stroke();
+        c.fillStyle = PAL.ink; c.font = "700 16px 'Inter Tight', sans-serif"; c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillText(lab, x, y);
+      });
+      c.textBaseline = 'alphabetic';
+      coOut.set(`observed correlation A–C: ${rAC.toFixed(2)}  (dashed — looks like contact)\npartial correlation A–C given B: ${pAC.toFixed(2)}  (the ghost disappears)`);
+    }
+
+    /* ============== 2. fold a protein from its contact map ============== */
+    const s2 = el('section', { class: 'band', style: 'padding-top:0' });
+    const w2 = el('div', { class: 'wrap' });
+    s2.append(w2);
+    w2.append(el('div', { class: 'prose' },
+      el('h2', { text: 'How much does a contact map determine?' }),
+      el('p', { html: 'Worth finding out for yourself. Below, a real structure is reduced to a binary matrix — 1 where two Cα atoms are closer than the cut-off, 0 otherwise. All coordinates are thrown away. Then a chain of beads starts from a random conformation and is pushed around by three rules only: consecutive residues stay 3.8 Å apart, contacting pairs are pulled below the cut-off, non-contacting pairs are pushed above it. No training, no evolutionary data, no physics beyond that.' })));
+
+    const f2 = fig({
+      title: 'Folding from contacts alone, live',
+      hint: 'press run · orbit the result',
+      legend: [['#2ee6c2', 'reconstructed from contacts'], ['#7aa2ff', 'experimental structure']],
+      note: 'Gradient descent on Cα coordinates, running in your browser. While the experimental overlay is on, the reconstruction is superposed onto it each frame; RMSD is reported after that superposition, and the mirror image is tested too, because a contact map has no handedness — a point worth remembering when you read about contact-based methods.'
+    });
+    w2.append(f2.root);
+
+    let foldId = '1UBQ', cutoff = 8, noiseFrac = 0, running = false;
+    let truth = null, cmap = null, coords = null, n = 0;
+    let chainMesh = null, truthMesh = null, showTruth = true;
+    const foldOut = readout('loading…');
+    f2.stage.append(el('div', { class: 'overlay' }, foldOut));
+    let step = 0;
+
+    const foldView = makeViewer(ctx, f2.stage, {
+      camera: [0, 0, 90], minDistance: 10, maxDistance: 400,
+      async build(api) { await setupFold(api); },
+      tick(api) {
+        if (!running || !coords) return;
+        for (let k = 0; k < 6; k++) relax();
+        step += 6;
+        report();
+        updateChain(api);
+        if (step > 2400) running = false;
+      }
+    });
+
+    async function setupFold(api) {
+      if (!api) return;
+      truth = await loadStructure(foldId);
+      const res = truth.order.map(id => truth.chains[id])[0];
+      n = res.length;
+      const cm = contactMap(res, cutoff);
+      cmap = cm.contacts;
+      // optional noise: flip a fraction of the long-range cells, both ways
+      if (noiseFrac > 0) {
+        const r = rng(11);
+        for (let i = 0; i < n; i++) for (let j = i + 4; j < n; j++) {
+          if (r() < noiseFrac) {
+            const v = cmap[i * n + j] ? 0 : 1;
+            cmap[i * n + j] = cmap[j * n + i] = v;
+          }
+        }
+      }
+      resetChain();
+      if (truthMesh) { foldView.api.scene.remove(truthMesh); dispose(truthMesh); }
+      const c0 = centerOf(res);
+      truthMesh = trace(res, { colorFn: () => 0x7aa2ff, radius: 0.28 });
+      truthMesh.position.sub(c0);
+      truthMesh.visible = showTruth;
+      api.scene.add(truthMesh);
+      trueCoords = res.map(r => r.atoms.CA.clone().sub(c0));
+      report();
+      updateChain(api);
+      const rad = radiusOf(res, c0);
+      fitView(api, rad * 2.4, rad * 2.4);
+      mapCanvas.render();
+      report();
+    }
+    let trueCoords = [];
+
+    function resetChain() {
+      const r = rng(3);
+      coords = [];
+      let p = new THREE.Vector3();
+      for (let i = 0; i < n; i++) {
+        p = p.clone().add(new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize().multiplyScalar(3.8));
+        coords.push(p.clone());
+      }
+      step = 0;
+    }
+
+    /* one relaxation sweep: chain bonds, contacts, repulsion */
+    const tmp = new THREE.Vector3();
+    function relax() {
+      const kBond = 0.35, kPull = 0.06, kPush = 0.035;
+      for (let i = 0; i < n - 1; i++) {
+        const d = coords[i].distanceTo(coords[i + 1]) || 1e-6;
+        const corr = (d - 3.8) / d * kBond * 0.5;
+        tmp.subVectors(coords[i + 1], coords[i]).multiplyScalar(corr);
+        coords[i].add(tmp); coords[i + 1].sub(tmp);
+      }
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 2; j < n; j++) {
+          const d = coords[i].distanceTo(coords[j]) || 1e-6;
+          const isContact = cmap[i * n + j];
+          let corr = 0;
+          if (isContact && d > cutoff) corr = (d - cutoff) / d * kPull;
+          else if (!isContact && d < cutoff) corr = (d - cutoff) / d * kPush;
+          else continue;
+          tmp.subVectors(coords[j], coords[i]).multiplyScalar(corr * 0.5);
+          coords[i].add(tmp); coords[j].sub(tmp);
+        }
+      }
+      // keep it centred
+      const c = new THREE.Vector3();
+      coords.forEach(p => c.add(p));
+      c.divideScalar(n);
+      coords.forEach(p => p.sub(c));
+    }
+
+    function updateChain(api) {
+      if (chainMesh) { api.scene.remove(chainMesh); dispose(chainMesh); }
+      const g = new THREE.Group();
+      const draw = (showTruth && lastFit) ? lastFit.fit : coords;
+      const geo = new THREE.CylinderGeometry(0.34, 0.34, 1, 6, 1);
+      const matl = new THREE.MeshStandardMaterial({ color: 0x2ee6c2, roughness: 0.35 });
+      const up = new THREE.Vector3(0, 1, 0);
+      for (let i = 0; i < n - 1; i++) {
+        const a = draw[i], b = draw[i + 1];
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const m = new THREE.Mesh(geo, matl);
+        m.scale.set(1, dir.length(), 1);
+        m.position.copy(a).add(b).multiplyScalar(0.5);
+        m.quaternion.setFromUnitVectors(up, dir.clone().normalize());
+        g.add(m);
+      }
+      api.scene.add(g);
+      chainMesh = g;
+    }
+    function dispose(g) { g.traverse(o => { o.geometry?.dispose?.(); const m = o.material; if (Array.isArray(m)) m.forEach(x => x.dispose?.()); else m?.dispose?.(); }); }
+
+    /* superposition + RMSD, mirror tested; returns the fitted copy too */
+    function superpose(P, Q) {
+      let best = null;
+      for (const sign of [1, -1]) {
+        const A = P.map(p => new THREE.Vector3(p.x * sign, p.y, p.z));
+        const H = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+        for (let i = 0; i < A.length; i++) {
+          H[0][0] += A[i].x * Q[i].x; H[0][1] += A[i].x * Q[i].y; H[0][2] += A[i].x * Q[i].z;
+          H[1][0] += A[i].y * Q[i].x; H[1][1] += A[i].y * Q[i].y; H[1][2] += A[i].y * Q[i].z;
+          H[2][0] += A[i].z * Q[i].x; H[2][1] += A[i].z * Q[i].y; H[2][2] += A[i].z * Q[i].z;
+        }
+        let M = H.map(r => r.slice());
+        for (let it = 0; it < 30; it++) {
+          const inv = invT(M);
+          if (!inv) break;
+          M = M.map((row, i) => row.map((v, j) => 0.5 * (v + inv[i][j])));
+        }
+        const fit = A.map(a => new THREE.Vector3(
+          M[0][0] * a.x + M[1][0] * a.y + M[2][0] * a.z,
+          M[0][1] * a.x + M[1][1] * a.y + M[2][1] * a.z,
+          M[0][2] * a.x + M[1][2] * a.y + M[2][2] * a.z));
+        let acc = 0;
+        for (let i = 0; i < fit.length; i++) acc += fit[i].distanceToSquared(Q[i]);
+        const rms = Math.sqrt(acc / fit.length);
+        if (!best || rms < best.rms) best = { rms, fit, mirrored: sign === -1 };
+      }
+      return best;
+    }
+
+    /* inverse transpose of a 3×3 */
+    function invT(m) {
+      const [a, b, c] = m[0], [d, e, f] = m[1], [g, h, i] = m[2];
+      const det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+      if (Math.abs(det) < 1e-9) return null;
+      const inv = [
+        [(e * i - f * h), (c * h - b * i), (b * f - c * e)],
+        [(f * g - d * i), (a * i - c * g), (c * d - a * f)],
+        [(d * h - e * g), (b * g - a * h), (a * e - b * d)]
+      ].map(r => r.map(v => v / det));
+      // transpose
+      return [[inv[0][0], inv[1][0], inv[2][0]], [inv[0][1], inv[1][1], inv[2][1]], [inv[0][2], inv[1][2], inv[2][2]]];
+    }
+
+    function satisfaction() {
+      let ok = 0, tot = 0;
+      for (let i = 0; i < n; i++) for (let j = i + 4; j < n; j++) {
+        if (!cmap[i * n + j]) continue;
+        tot++;
+        if (coords[i].distanceTo(coords[j]) < cutoff + 0.5) ok++;
+      }
+      return tot ? ok / tot : 0;
+    }
+    let lastFit = null;
+    function report() {
+      lastFit = trueCoords.length === n ? superpose(coords, trueCoords) : null;
+      foldOut.set(`${n} residues · step ${step}\ncontacts satisfied: ${(satisfaction() * 100).toFixed(1)}%\n` +
+        (lastFit ? `Cα RMSD after superposition: ${lastFit.rms.toFixed(1)} Å${lastFit.mirrored ? '  (mirror image fits better)' : ''}` : ''));
+    }
+
+    f2.controls.append(
+      el('div', { class: 'btn-row' },
+        button('Run', () => { running = true; }, { primary: true }),
+        button('Pause', () => { running = false; }),
+        button('Reset chain', () => { resetChain(); report(); updateChain(foldView.api); })),
+      segmented({
+        label: 'Structure', value: '1UBQ',
+        options: [['1CRN', 'Crambin 46'], ['1UBQ', 'Ubiquitin 76'], ['4PTI', 'BPTI 58']],
+        onchange: async v => { foldId = v; running = false; await setupFold(foldView.api); }
+      }),
+      slider({
+        label: 'Contact cut-off', min: 6, max: 12, step: 0.5, value: 8, format: v => v + ' Å',
+        oninput: async v => { cutoff = v; running = false; await setupFold(foldView.api); }
+      }),
+      slider({
+        label: 'Noise in the map', min: 0, max: 0.08, step: 0.005, value: 0, format: v => (v * 100).toFixed(1) + '%',
+        oninput: async v => { noiseFrac = v; running = false; await setupFold(foldView.api); }
+      }),
+      el('div', { class: 'ctl' }, el('span', { class: 'lab', text: 'Overlay' }),
+        toggle({
+          label: 'Experimental', value: true,
+          onchange: v => { showTruth = v; if (truthMesh) truthMesh.visible = v; }
+        })));
+
+    const fMap = fig({
+      title: 'The contact map it is working from',
+      hint: 'the only input',
+      note: 'Cells are Cα–Cα distances below the cut-off. The diagonal band is the chain itself; a line parallel to the diagonal is an α-helix, a line perpendicular to it is an antiparallel β-sheet pairing, and a parallel line off-diagonal is a parallel sheet. Learning to read this is a genuinely useful skill.',
+      aspect: '1/1'
+    });
+    fMap.root.style.maxWidth = '520px';
+    w2.append(fMap.root);
+    const mapCanvas = canvas2d(ctx, fMap.stage, (c, w, h) => {
+      c.clearRect(0, 0, w, h);
+      if (!cmap) return;
+      const S = Math.min(w, h) - 36, ox = (w - S) / 2, oy = (h - S) / 2;
+      c.fillStyle = '#0b1016'; c.fillRect(ox, oy, S, S);
+      const cell = S / n;
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+        if (!cmap[i * n + j]) continue;
+        const near = Math.abs(i - j) < 4;
+        c.fillStyle = near ? '#2a3744' : '#2ee6c2';
+        c.globalAlpha = near ? 0.9 : 0.85;
+        c.fillRect(ox + j * cell, oy + i * cell, Math.max(1, cell), Math.max(1, cell));
+      }
+      c.globalAlpha = 1;
+      c.strokeStyle = '#2a3744'; c.strokeRect(ox, oy, S, S);
+      c.fillStyle = PAL.ink3; c.font = "500 11px 'IBM Plex Mono', monospace"; c.textAlign = 'center';
+      c.fillText(`residue j  (1…${n})`, ox + S / 2, oy + S + 20);
+    });
+
+    w2.append(el('div', { class: 'prose' },
+      el('p', { html: 'A clean map typically gets you to a recognisable fold — the topology is right, the secondary structure is right, and the RMSD lands somewhere in the 4–10 Å range depending on the protein. That is roughly the state of the art <em>before</em> AlphaFold2: good enough to tell you what a protein looks like, not good enough to place a drug in its active site. Turn up the noise and watch it degrade, which is exactly what happens to real coevolution methods when a protein has few homologues.' }),
+      el('p', { html: 'The gap between that and 1 Å accuracy is what the architecture buys.' })));
+
+    /* ======================= 3. the architecture ======================== */
+    const s3 = el('section', { class: 'band', style: 'padding-top:0' });
+    const w3 = el('div', { class: 'wrap' });
+    s3.append(w3);
+    w3.append(el('div', { class: 'prose' },
+      el('h2', { text: 'What AlphaFold2 actually does' }),
+      el('p', { html: 'The network keeps two representations and spends most of its depth making them agree with each other.' })),
+      el('ol', { class: 'steps' },
+        stepli('Search and build the MSA. Query sequence databases (UniRef, BFD, MGnify) for homologues and stack them into an alignment, plus any structural templates found. This step is slow, often dominating runtime, and its quality sets the ceiling on everything after it.'),
+        stepli('MSA representation (N<sub>seq</sub> × L × c) and pair representation (L × L × c). The first holds evolutionary information per sequence per position; the second holds a learned relationship between every pair of residues — effectively a soft, continuously-updated contact map.'),
+        stepli('48 Evoformer blocks. Row-wise attention lets positions in one sequence talk to each other; column-wise attention lets homologues talk; and crucially, information flows both ways between the MSA and the pair representation.'),
+        stepli('Triangle updates. The pair representation is forced to respect the fact that distances live in a metric space: if i–j and j–k are short, i–k cannot be long. Explicitly baking in this geometric consistency was one of the decisive architectural choices.'),
+        stepli('Structure module with Invariant Point Attention. Each residue is treated as a rigid frame (a rotation plus a translation) and the module predicts those frames directly in 3D, in a way that is equivariant to rotating and translating the whole protein. Side-chain torsions come out alongside.'),
+        stepli('Recycling. The whole prediction is fed back as input and run again, three times by default — a cheap form of iterative refinement that measurably improves hard targets.'),
+        stepli('Training with FAPE loss (Frame-Aligned Point Error), plus auxiliary losses and self-distillation: the model predicts structures for millions of unlabelled sequences, keeps the confident ones, and trains on its own output.')),
+      el('div', { class: 'prose' },
+        el('h3', { text: 'The triangle constraint, in three dimensions' }),
+        el('p', { html: 'Below is the geometric fact the triangle update enforces. Drag the slider to try to set a pairwise distance that no arrangement of points can satisfy; the figure shows the feasible band.' })));
+
+    const f3 = fig({
+      title: 'Why a pair map must obey the triangle inequality',
+      hint: 'drag to break it',
+      note: 'Three residues, two distances fixed, the third under your control. Outside the feasible band no set of 3D coordinates exists, so a pair representation that proposed it would be describing an impossible protein.'
+    });
+    w3.append(f3.root);
+    let dIK = 9;
+    const triOut = readout();
+    f3.stage.append(el('div', { class: 'overlay' }, triOut));
+    let triGroup = null;
+    const triView = makeViewer(ctx, f3.stage, {
+      camera: [0, 0, 40], minDistance: 12, maxDistance: 90,
+      build(api) { drawTri(api); fitView(api, 26, 34); }
+    });
+    function drawTri(api) {
+      if (!api) return;
+      if (triGroup) { api.scene.remove(triGroup); dispose(triGroup); }
+      const g = new THREE.Group();
+      const dij = 7, djk = 6;
+      const feasibleLo = Math.abs(dij - djk), feasibleHi = dij + djk;
+      const ok = dIK >= feasibleLo && dIK <= feasibleHi;
+      // place i and j, then solve for k
+      const i = new THREE.Vector3(-dij / 2, -2, 0), j = new THREE.Vector3(dij / 2, -2, 0);
+      let k;
+      if (ok) {
+        const x = (dIK * dIK - djk * djk + dij * dij) / (2 * dij);
+        const y2 = Math.max(0, dIK * dIK - x * x);
+        k = new THREE.Vector3(i.x + x, i.y + Math.sqrt(y2), 0);
+      } else {
+        k = new THREE.Vector3(i.x + dIK, i.y, 0); // drawn detached, to show it cannot close
+      }
+      const sphere = new THREE.SphereGeometry(1, 20, 16);
+      [[i, '#2ee6c2', 'i'], [j, '#7aa2ff', 'j'], [k, ok ? '#ffb02e' : '#ff4d5e', 'k']].forEach(([p, col]) => {
+        const m = new THREE.Mesh(sphere, new THREE.MeshStandardMaterial({ color: col, roughness: 0.3 }));
+        m.position.copy(p); m.scale.setScalar(0.9); g.add(m);
+      });
+      const bar = (a, b, col, dashed) => {
+        const dir = new THREE.Vector3().subVectors(b, a);
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, dir.length(), 8),
+          new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, transparent: dashed, opacity: dashed ? 0.45 : 1 }));
+        m.position.copy(a).add(b).multiplyScalar(0.5);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+        g.add(m);
+      };
+      bar(i, j, 0x9fb3c2); bar(j, k, 0x9fb3c2); bar(i, k, ok ? 0x2ee6c2 : 0xff4d5e, !ok);
+      api.scene.add(g);
+      triGroup = g;
+      triOut.set(`d(i,j) = 7 Å   d(j,k) = 6 Å\nd(i,k) = ${dIK.toFixed(1)} Å\nfeasible range: ${feasibleLo.toFixed(1)} – ${feasibleHi.toFixed(1)} Å\n${ok ? 'a 3D arrangement exists' : 'no 3D arrangement exists — the triangle update would suppress this'}`);
+    }
+    f3.controls.append(slider({
+      label: 'Distance i–k', min: 0.5, max: 18, step: 0.1, value: 9, format: v => v.toFixed(1) + ' Å',
+      oninput: v => { dIK = v; drawTri(triView.api); }
+    }));
+
+    /* ========================= 4. confidence ============================ */
+    const s4 = el('section', { class: 'band', style: 'padding-top:0' });
+    const w4 = el('div', { class: 'wrap' });
+    s4.append(w4);
+    w4.append(el('div', { class: 'prose' },
+      el('h2', { text: 'Read the confidence before you read the structure' }),
+      el('p', { html: '<strong>pLDDT</strong> is a per-residue score from 0 to 100 predicting how well that residue would score against an experimental structure. Above 90 means the backbone and usually the side chains are reliable; 70–90 means the backbone is probably right; 50–70 is low confidence; below 50 the model is telling you it does not know, and in practice a long run of sub-50 residues is a positive prediction of <em>disorder</em> rather than a failure. <strong>PAE</strong> — predicted aligned error — is the complementary matrix: it answers "if I align on domain A, how wrong is domain B?", which is how you tell whether the relative placement of two confident domains means anything. Two crisp domains joined by a flexible linker will have excellent pLDDT everywhere and terrible PAE between them.' })));
+
+    const f4 = fig({
+      title: 'Real confidence distributions from the AlphaFold database',
+      hint: 'eight human proteins',
+      note: 'Fetched from the AlphaFold DB API (alphafold.ebi.ac.uk) on 29 December 2026 and shipped with this page: the fraction of residues in each confidence band, and the mean pLDDT. These are the database\'s own numbers, not a simulation.',
+      aspect: '16/9'
+    });
+    w4.append(f4.root);
+    let afData = null;
+    const afCanvas = canvas2d(ctx, f4.stage, (c, w, h) => drawAF(c, w, h));
+    fetch(new URL('../../data/alphafold_confidence.json', import.meta.url))
+      .then(r => r.json()).then(d => { afData = d; afCanvas.render(); })
+      .catch(() => { });
+
+    function drawAF(c, w, h) {
+      c.clearRect(0, 0, w, h);
+      if (!afData) { c.fillStyle = PAL.ink3; c.font = "12px 'IBM Plex Mono', monospace"; c.fillText('loading…', 16, 24); return; }
+      const rows = [...afData.entries].sort((a, b) => b.mean_plddt - a.mean_plddt);
+      const padL = Math.min(190, w * 0.3), padR = 70, padT = 30, padB = 22;
+      const bh = Math.min(30, (h - padT - padB) / rows.length - 8);
+      const W = w - padL - padR;
+      const bands = [['very_high', '#2ee6c2', 'very high (>90)'], ['confident', '#7aa2ff', 'confident (70–90)'],
+      ['low', '#ffb02e', 'low (50–70)'], ['very_low', '#ff4d5e', 'very low (<50)']];
+      c.font = "500 11px 'IBM Plex Mono', monospace";
+      let lx = padL;
+      bands.forEach(([k, col, lab]) => {
+        c.fillStyle = col; c.fillRect(lx, 10, 9, 9);
+        c.fillStyle = PAL.ink3; c.textAlign = 'left'; c.fillText(lab, lx + 13, 18);
+        lx += c.measureText(lab).width + 34;
+      });
+      rows.forEach((r, i) => {
+        const y = padT + i * (bh + 8);
+        c.fillStyle = PAL.ink2; c.font = "500 12px Inter, sans-serif"; c.textAlign = 'right'; c.textBaseline = 'middle';
+        const nm = r.name.length > 24 ? r.name.slice(0, 23) + '…' : r.name;
+        c.fillText(nm, padL - 10, y + bh / 2);
+        let x = padL;
+        bands.forEach(([k, col]) => {
+          const ww = (r[k] || 0) * W;
+          c.fillStyle = col; c.fillRect(x, y, ww, bh); x += ww;
+        });
+        c.fillStyle = PAL.ink; c.textAlign = 'left'; c.font = "600 12px 'IBM Plex Mono', monospace";
+        c.fillText(r.mean_plddt.toFixed(0), padL + W + 10, y + bh / 2);
+        c.fillStyle = PAL.ink3; c.font = "500 10px 'IBM Plex Mono', monospace";
+        c.fillText(`${r.len} aa`, padL + W + 36, y + bh / 2);
+      });
+      c.textBaseline = 'alphabetic';
+    }
+
+    w4.append(el('div', { class: 'prose' },
+      el('p', { html: 'Read that chart carefully, because each row is a different lesson. Haemoglobin β is a small, abundant, heavily-studied globin with thousands of homologues: 97% of it is in the top band. BRCA1 is the opposite — more than three-quarters of its 1863 residues score below 50, because most of the protein genuinely is an intrinsically disordered scaffold between two small folded domains. Insulin looks bad at first glance until you notice the model is of the <em>precursor</em>: the C-peptide that gets cut out during maturation is flexible, so it drags the average down. The score is doing its job in all three cases; the mistake would be to read a low mean as "the model failed".' })),
+      el('div', { class: 'callout warn' },
+        el('h4', { text: 'What a prediction is not' }),
+        el('p', { html: 'It is one static conformation of a molecule that moves. AlphaFold2 does not model ligands, metals, cofactors, post-translational modifications or the membrane, it has no concept of concentration or pH, and it will happily return a confident structure for a sequence that would never fold in a cell. It is also, despite frequent misuse, <strong>not</strong> a reliable predictor of the effect of a point mutation: the network was trained to recover the native fold, so it tends to return the native fold regardless. Variant effect needs a model trained for that question — AlphaMissense, for instance, which is built on AlphaFold but trained differently.' })));
+
+    const s5 = el('section', { class: 'band', style: 'padding-top:0' });
+    const w5 = el('div', { class: 'wrap' });
+    s5.append(w5);
+    w5.append(el('div', { class: 'prose' },
+      el('h3', { text: 'What changed downstream' })),
+      el('div', { class: 'grid', style: 'margin:18px 0' },
+        cardel('Structural biology re-prioritised', 'Experimentalists stopped solving structures that a model gets right and moved towards complexes, dynamics, and the cases where prediction fails. Cryo-EM map interpretation now routinely starts from a predicted model.'),
+        cardel('Design became possible', 'If you can predict structure from sequence quickly, you can search sequence space for a sequence that folds to a shape you want. That inversion — with RFdiffusion, ProteinMPNN and relatives — is where much of the field\'s energy went next.'),
+        cardel('The protein universe got annotated', 'Predicting 200 million structures surfaced folds in uncharacterised proteins, especially from metagenomes, and gave remote-homology search a structural axis (Foldseek) rather than only a sequence one.'),
+        cardel('The lesson generalised', 'End-to-end training on the final geometric objective, a strong inductive bias from the problem\'s symmetry, and an architecture that enforces known constraints — that recipe is exactly what the next chapter applies to the regulatory genome.')));
+
+    const s6 = el('section', { class: 'band', style: 'padding-top:0' });
+    s6.append(el('div', { class: 'wrap' }, quiz(ctx, [
+      {
+        q: 'An AlphaFold model of a 900-residue protein has a mean pLDDT of 61, with two compact regions above 92 and everything between them below 40. What is the most likely interpretation?',
+        options: [
+          'The prediction failed and should be discarded',
+          'Two confidently predicted domains joined by genuinely disordered linker, with their relative orientation unknown',
+          'The protein does not exist',
+          'The MSA was too deep'
+        ],
+        answer: 1,
+        why: 'This is the single most common pattern in the database. The confident parts are usable; the linker is a prediction of disorder, not an error; and the relative placement of the two domains is meaningless unless the PAE matrix says otherwise. Always look at PAE before interpreting a multi-domain arrangement.'
+      },
+      {
+        q: 'Why does a contact map alone not determine a structure uniquely?',
+        options: [
+          'Because contacts are symmetric',
+          'Because a contact map has no handedness, so a structure and its mirror image produce the same map',
+          'Because proteins contain glycine',
+          'Because the cut-off is arbitrary'
+        ],
+        answer: 1,
+        why: 'Reflecting all the coordinates leaves every pairwise distance unchanged, so the mirror image satisfies exactly the same contacts — which is why the folder above tests both. Real proteins are overwhelmingly right-handed α-helical, so chirality has to come from somewhere other than the contact map: from physics, from a knowledge-based potential, or from the training data.'
+      },
+      {
+        q: 'A newly sequenced protein from an uncultured deep-sea organism has only four detectable homologues. What should you expect?',
+        options: [
+          'A better prediction, because there is less conflicting information',
+          'A worse prediction, because the evolutionary signal the model depends on is thin',
+          'The same accuracy, because AlphaFold2 uses only the single sequence',
+          'A failure to run'
+        ],
+        answer: 1,
+        why: 'AlphaFold2 accuracy degrades with MSA depth — it is, at bottom, reading evolution. This is the motivation for single-sequence language-model approaches (ESMFold and relatives), which trade some accuracy for speed and independence from alignment depth, and it is why orphan proteins and designed sequences remain harder cases.'
+      }
+    ])));
+
+    root.append(s1, s2, s3, s4, s5, s6);
+  }
+};
+
+function cardel(title, body) {
+  return el('article', { class: 'card' }, el('h4', { text: title }), el('p', { text: body }));
+}
+function stepli(html) { return el('li', { html }); }
