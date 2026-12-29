@@ -112,6 +112,11 @@ main{min-height:calc(100dvh - var(--topbar-h));padding-bottom:10px}
 @media(max-width:640px){.viewer{aspect-ratio:4/5;min-height:340px}}
 .viewer canvas{display:block;width:100%;height:100%}
 .viewer .overlay{position:absolute;inset:auto 10px 10px 10px;display:flex;gap:8px;flex-wrap:wrap;pointer-events:none}
+/* The overlay spans the stage and sits over the scene. Where the subject occupies the
+   bottom of the frame, move the readout instead of moving the subject: .overlay.top
+   clears the reset button, .overlay.left keeps it out of the right-hand column. */
+.viewer .overlay.top{inset:10px 108px auto 10px}
+.viewer .overlay.left{right:auto;max-width:62%}
 .viewer .overlay>*{pointer-events:auto}
 .viewer .reset{position:absolute;top:10px;right:10px;font:500 11.5px/1 var(--mono);color:var(--ink-2);background:#0b1016cc;
   border:1px solid var(--line-2);border-radius:8px;padding:7px 10px;cursor:pointer;backdrop-filter:blur(6px)}

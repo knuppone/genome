@@ -118,7 +118,7 @@ export function radiusOf(res, center) {
    for the distance at which the outermost of them lands exactly on the frame edge,
    taking each point's own depth into account. Added for the structure chapters;
    nothing that already called fitView has to change. */
-function sampleWorldPoints(obj, stride = 11) {
+function sampleWorldPoints(obj, stride = 11, sprites = true) {
   const out = [];
   obj.updateWorldMatrix(true, true);
   const p = new THREE.Vector3(), m = new THREE.Matrix4(), sc = new THREE.Vector3();
@@ -128,8 +128,11 @@ function sampleWorldPoints(obj, stride = 11) {
     // treat it as a point with half its world-space scale as a radius. Figures put their
     // outermost labels at the extremes, so leaving sprites out gets them framed off-edge.
     if (o.isSprite) {
+      if (!sprites) return;
       o.getWorldScale(sc);
-      out.push({ p: o.getWorldPosition(new THREE.Vector3()), r: Math.max(sc.x, sc.y) * 0.5 });
+      // a caption sprite is wide and short: carry the two half-extents separately, or
+      // its width inflates the vertical fit too and the subject shrinks for no reason
+      out.push({ p: o.getWorldPosition(new THREE.Vector3()), r: 0, rx: sc.x * 0.5, ry: sc.y * 0.5 });
       return;
     }
     if (!o.isMesh && !o.isLine && !o.isPoints) return;
@@ -154,21 +157,28 @@ function sampleWorldPoints(obj, stride = 11) {
   return out;
 }
 
-export function fitObject(api, obj, pad = 1.04) {
-  const pts = sampleWorldPoints(obj);
+/* Frames `obj` so its outermost on-screen point lands on the frame edge, which is what
+   fitView's bounding sphere cannot do. Sprites count by default, because figures put
+   their outermost labels at the extremes — but one long text sprite is wide enough to
+   dominate the fit and shrink the subject, so pass {sprites:false} when a caption-length
+   sprite is pushing everything else into the middle of the frame. */
+export function fitObject(api, obj, pad = 1.04, { sprites = true } = {}) {
+  const pts = sampleWorldPoints(obj, 11, sprites);
   if (!pts.length) return;
   const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
   const hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
-  for (const { p, r } of pts) {
-    lo.set(Math.min(lo.x, p.x - r), Math.min(lo.y, p.y - r), Math.min(lo.z, p.z - r));
-    hi.set(Math.max(hi.x, p.x + r), Math.max(hi.y, p.y + r), Math.max(hi.z, p.z + r));
+  for (const q of pts) {
+    const { p, r } = q, ax = q.rx ?? r, ay = q.ry ?? r;
+    lo.set(Math.min(lo.x, p.x - ax), Math.min(lo.y, p.y - ay), Math.min(lo.z, p.z - r));
+    hi.set(Math.max(hi.x, p.x + ax), Math.max(hi.y, p.y + ay), Math.max(hi.z, p.z + r));
   }
   const c = lo.clone().add(hi).multiplyScalar(0.5);
   const t = Math.tan(THREE.MathUtils.degToRad(api.camera.fov) / 2);
   const tw = t * Math.max(0.4, api.camera.aspect || 1);
   let d = 0;
-  for (const { p, r } of pts) {
-    const qx = Math.abs(p.x - c.x) + r, qy = Math.abs(p.y - c.y) + r, qz = p.z - c.z + r;
+  for (const q of pts) {
+    const { p, r } = q, ax = q.rx ?? r, ay = q.ry ?? r;
+    const qx = Math.abs(p.x - c.x) + ax, qy = Math.abs(p.y - c.y) + ay, qz = p.z - c.z + r;
     d = Math.max(d, qy / t + qz, qx / tw + qz);
   }
   api.camera.position.set(c.x, c.y, c.z + d * pad);

@@ -1,8 +1,34 @@
 import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
-  canvas2d, quiz, mat, label, rng, PAL, BASE_COLOR, THREE
+  canvas2d, quiz, mat, label, rng, showcase, contactShadow, PAL, BASE_COLOR, THREE
 } from '../kit.js';
 import { buildHelix, B_DNA } from '../lib/helix.js';
+import { fitObject } from '../lib/pdb.js';
+
+/* ---------------------------------------------------------------------------
+   Showcase geometry: a stretch of chromatin carrying one promoter and one
+   distal enhancer. The fibre is a chain of capsules whose node positions are
+   interpolated between two configurations — extended, and looped so that the
+   enhancer is held against the promoter. Nothing here is measured; it is a
+   cartoon at the scale of tens of kilobases, where a real fibre is a
+   nucleosome string rather than a smooth tube.
+--------------------------------------------------------------------------- */
+const FIB_N = 120, FIB_S = 1.25;        // nodes, spacing in world units
+const ENH_I = 28, PROM_I = 92;          // node index of enhancer and promoter centre
+const LOOP_R = (PROM_I - ENH_I) * FIB_S / (2 * Math.PI);
+
+function fibreStraight(i, out) {
+  const x = (i - (FIB_N - 1) / 2) * FIB_S;
+  return out.set(x, Math.sin(i * 0.11) * 2.2, Math.cos(i * 0.085) * 1.6);
+}
+function fibreLooped(i, out) {
+  if (i < ENH_I) return out.set(-(ENH_I - i) * FIB_S - 1.5, LOOP_R * 0.1 - 1.2, Math.sin(i * 0.3) * 1.2);
+  if (i > PROM_I) return out.set((i - PROM_I) * FIB_S + 1.5, LOOP_R * 0.1 - 1.2, Math.sin(i * 0.3) * 1.2);
+  const t = (i - ENH_I) / (PROM_I - ENH_I);
+  const a = -Math.PI / 2 + t * Math.PI * 2;
+  return out.set(Math.cos(a) * LOOP_R * 1.05, LOOP_R + Math.sin(a) * LOOP_R + LOOP_R * 0.1 - 1.2,
+    Math.sin(t * Math.PI * 2) * 2.4);
+}
 
 /* ---------- idealised position weight matrices ----------
    Built from published consensus strings, not from ChIP count data: each
@@ -60,6 +86,200 @@ export default {
   questions: ['How does a protein find one site in a genome?', 'What is a motif, really?', 'Why does an 8 bp site not work on its own?', 'How do enhancers act from far away?'],
 
   async render(root, ctx) {
+    /* ============ 0. showcase: a promoter being switched on ============ */
+    {
+      let loop = 0, loopTarget = 0;          // 0 = extended fibre, 1 = enhancer looped in
+      let tfIn = 0, tfTarget = 0;            // transcription factors landing on the enhancer
+      let medIn = 0, medTarget = 0;          // Mediator bridging the two
+      let polIn = 0, polTarget = 0;          // polymerase engaged, RNA growing
+      const nodes = Array.from({ length: FIB_N }, () => new THREE.Vector3());
+      let segs = [], tfs = [], mediator = null, pol = null, rna = [], fibre = null;
+      const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+
+      const nodeAt = i => () => nodes[i].clone();
+      const above = (i, dy) => () => nodes[i].clone().add(new THREE.Vector3(0, dy, 0));
+
+      const sc = showcase(ctx, {
+        kicker: 'How a gene is switched on',
+        title: 'A promoter, an enhancer forty kilobases away, and the machine that joins them',
+        lede: 'Transcription does not start because a sequence is present. It starts because a crowd of proteins is assembled in one place, and the DNA folds to put that place next to the gene. Scroll through the assembly.',
+        viewer: {
+          camera: [0, 6, 96], target: [0, 0, 0], envTint: 'cool',
+          dof: { aperture: 0.0004, maxblur: 0.004 },
+          minDistance: 16, maxDistance: 260,
+          build(api) {
+            fibre = new THREE.Group();
+            api.scene.add(fibre);
+
+            const bodyMat = mat(0x6d8099, { rough: 0.42, metal: 0.03, physical: true, clearcoat: 0.45 });
+            const promMat = mat(PAL.accent, { rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.6 });
+            const enhMat = mat(PAL.warn, { rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.6 });
+            const segGeo = new THREE.CapsuleGeometry(1.45, FIB_S, 6, 16);
+            for (let i = 0; i < FIB_N - 1; i++) {
+              const isProm = Math.abs(i - PROM_I) <= 4, isEnh = Math.abs(i - ENH_I) <= 4;
+              const m = new THREE.Mesh(segGeo, isProm ? promMat : isEnh ? enhMat : bodyMat);
+              if (isProm || isEnh) m.scale.setScalar(1.22);
+              fibre.add(m); segs.push(m);
+            }
+
+            /* transcription factors: thick lobed blobs that settle onto the enhancer */
+            const tfMat = mat(PAL.accent2, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.6 });
+            const tfMat2 = mat('#c678ff', { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.6 });
+            const lobe = new THREE.SphereGeometry(1, 24, 18);
+            for (let k = 0; k < 5; k++) {
+              const g = new THREE.Group();
+              const core = new THREE.Mesh(lobe, k % 2 ? tfMat2 : tfMat);
+              core.scale.set(2.5, 2.0, 2.2);
+              g.add(core);
+              const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.62, 1.8, 5, 14), k % 2 ? tfMat2 : tfMat);
+              arm.position.y = -2.0; g.add(arm);
+              g.userData = { k, off: new THREE.Vector3((k - 2) * 2.9, 2.9 + (k % 2) * 0.9, (k % 3 - 1) * 2.2) };
+              fibre.add(g); tfs.push(g);
+            }
+
+            /* Mediator: a multi-lobed complex that sits in the junction */
+            mediator = new THREE.Group();
+            const medMat = mat('#9a7bff', { rough: 0.32, metal: 0.03, physical: true, clearcoat: 0.55 });
+            [[0, 0, 0, 3.5], [2.9, 1.6, 0.6, 2.5], [-2.8, 1.4, -0.7, 2.4], [0.6, 3.2, 0.4, 2.1], [-0.8, -2.4, 0.9, 2.0]]
+              .forEach(([x, y, z, r]) => {
+                const m = new THREE.Mesh(lobe, medMat);
+                m.position.set(x, y, z); m.scale.setScalar(r);
+                mediator.add(m);
+              });
+            fibre.add(mediator);
+
+            /* RNA polymerase II, with a groove the DNA runs through */
+            pol = new THREE.Group();
+            const polMat = mat('#2ee6c2', { rough: 0.26, metal: 0.05, physical: true, clearcoat: 0.7 });
+            const polBody = new THREE.Mesh(lobe, polMat); polBody.scale.set(4.0, 3.6, 3.6);
+            pol.add(polBody);
+            const clamp = new THREE.Mesh(new THREE.TorusGeometry(3.3, 1.0, 16, 32), polMat);
+            clamp.rotation.y = Math.PI / 2; clamp.position.y = -0.6;
+            pol.add(clamp);
+            fibre.add(pol);
+
+            const rnaMat = mat('#ffffff', { rough: 0.22, metal: 0.02, physical: true, clearcoat: 0.6 });
+            const rnaGeo = new THREE.SphereGeometry(0.62, 14, 12);
+            for (let k = 0; k < 26; k++) {
+              const m = new THREE.Mesh(rnaGeo, rnaMat);
+              m.visible = false;
+              fibre.add(m); rna.push(m);
+            }
+
+            const sh = contactShadow(70, { opacity: 0.3, squash: 0.5 });
+            sh.position.y = -26;
+            api.scene.add(sh);
+
+            layout(0);
+            fitObject(api, fibre, 1.05);
+          },
+          tick(api, dt) {
+            const k = Math.min(1, dt * 1.6);
+            loop += (loopTarget - loop) * k;
+            tfIn += (tfTarget - tfIn) * k;
+            medIn += (medTarget - medIn) * k;
+            polIn += (polTarget - polIn) * k;
+            layout(performance.now() / 1000);
+          }
+        },
+        steps: [
+          {
+            title: 'The promoter is only an address',
+            body: 'The <strong>promoter</strong> is the few hundred base pairs around the transcription start site where the polymerase will eventually sit. On its own it does almost nothing: core promoters are weak, and most human promoters do not even carry a TATA box. What decides whether this gene is read is what arrives here, and from where.',
+            camera: [34, 10, 46], target: [40, 0, 0],
+            onEnter() { loopTarget = 0; tfTarget = 0; medTarget = 0; polTarget = 0; },
+            pins: () => [
+              { at: above(PROM_I, 5), label: 'Promoter', detail: 'a few hundred bp', tone: '1' },
+              { at: nodeAt(PROM_I + 10), label: 'Gene body', detail: 'downstream, to be transcribed', tone: '3' }
+            ]
+          },
+          {
+            title: 'Factors crowd onto an enhancer',
+            body: 'Forty kilobases away sits an <strong>enhancer</strong>: a few hundred base pairs holding a cluster of binding sites. Several transcription factors occupy it together, each binding weakly and each stabilising the others. One site would be nothing; a cluster is a landing pad, and the cluster is what makes the element cell-type specific.',
+            camera: [-40, 10, 40], target: [-40, 3, 0],
+            onEnter() { loopTarget = 0; tfTarget = 1; medTarget = 0; polTarget = 0; },
+            pins: () => [
+              { at: above(ENH_I, 6), label: 'Enhancer', detail: 'clustered TF sites', tone: '4' },
+              { at: () => tfs[0].position.clone().add(new THREE.Vector3(0, 3, 0)), label: 'Transcription factors', detail: 'seconds of residence each', tone: '2' }
+            ]
+          },
+          {
+            title: 'The fibre folds, and distance stops mattering',
+            body: 'The two elements are brought into contact by folding the chromatin between them into a loop — constrained by the cohesin-and-CTCF architecture of <em>3D genome</em>. Linear distance is almost irrelevant: the classic ZRS enhancer of <em>SHH</em> acts from about a megabase away, across other genes it ignores entirely.',
+            camera: [0, 13, 74], target: [0, 9, 0],
+            onEnter() { loopTarget = 1; tfTarget = 1; medTarget = 0; polTarget = 0; },
+            pins: () => [
+              { at: () => nodes[ENH_I + 32].clone(), label: 'The intervening DNA', detail: '≈ 40 kb, looped out', tone: '3' },
+              { at: () => nodes[PROM_I].clone().lerp(nodes[ENH_I], 0.5), label: 'Contact', detail: 'enhancer meets promoter', tone: '1' }
+            ]
+          },
+          {
+            title: 'Mediator bridges the two',
+            body: '<strong>Mediator</strong> is a ~26-subunit coactivator that binds the activation domains of the factors on one side and the polymerase machinery on the other. It carries no sequence specificity of its own: it is the adaptor that turns "factors are bound over there" into "initiate here", and the contact point behaves as a locally concentrated hub rather than a rigid wire.',
+            camera: [6, 4, 40], target: [0, 2, 0],
+            onEnter() { loopTarget = 1; tfTarget = 1; medTarget = 1; polTarget = 0; },
+            pins: () => [
+              { at: () => mediator.position.clone().add(new THREE.Vector3(0, 5, 0)), label: 'Mediator complex', detail: '~26 subunits', tone: '2' },
+              { at: above(ENH_I, 6), label: 'Bound factors', detail: 'activation domains', tone: '4' }
+            ]
+          },
+          {
+            title: 'And the polymerase fires, in bursts',
+            body: 'With the hub assembled, RNA polymerase II initiates. Output does not rise smoothly: transcription comes out in <strong>bursts</strong>, and enhancer contact raises how often a burst starts far more than it raises how big each burst is. Take the contact away and the gene does not fall silent so much as fire rarely.',
+            camera: [22, 9, 36], target: [8, 5, 0],
+            onEnter() { loopTarget = 1; tfTarget = 1; medTarget = 1; polTarget = 1; },
+            pins: () => [
+              { at: () => pol.position.clone().add(new THREE.Vector3(0, 6, 0)), label: 'RNA polymerase II', detail: 'initiating', tone: '1' },
+              { at: () => rna[18].position.clone(), label: 'Nascent RNA', detail: 'released in bursts', tone: '3' }
+            ]
+          }
+        ]
+      });
+
+      function layout(t) {
+        for (let i = 0; i < FIB_N; i++) {
+          fibreStraight(i, tmpA); fibreLooped(i, tmpB);
+          nodes[i].lerpVectors(tmpA, tmpB, loop);
+        }
+        for (let i = 0; i < segs.length; i++) {
+          const m = segs[i];
+          m.position.copy(nodes[i]).add(nodes[i + 1]).multiplyScalar(0.5);
+          tmpA.subVectors(nodes[i + 1], nodes[i]);
+          const len = Math.max(0.01, tmpA.length());
+          m.quaternion.setFromUnitVectors(up, tmpA.divideScalar(len));
+          m.scale.z = m.scale.x;
+        }
+        const enh = nodes[ENH_I], prom = nodes[PROM_I];
+        tfs.forEach(g => {
+          const { off } = g.userData;
+          g.position.copy(enh).add(off.clone().multiplyScalar(1))
+            .addScaledVector(new THREE.Vector3(0, 26, 10), 1 - tfIn);
+          g.scale.setScalar(0.35 + 0.65 * tfIn);
+          g.visible = tfIn > 0.02;
+          g.rotation.z = Math.sin(t * 0.8 + g.userData.k) * 0.12;
+        });
+        mediator.position.copy(enh).lerp(prom, 0.5).add(new THREE.Vector3(0, 6.5, 2.5));
+        mediator.scale.setScalar(0.05 + 0.95 * medIn);
+        mediator.visible = medIn > 0.02;
+        mediator.rotation.y = t * 0.25;
+        pol.position.copy(prom).add(new THREE.Vector3(5.5, 2.6, 0));
+        pol.scale.setScalar(0.05 + 0.95 * polIn);
+        pol.visible = polIn > 0.02;
+        rna.forEach((m, k) => {
+          m.visible = polIn > 0.5;
+          const u = k / rna.length;
+          m.position.copy(pol.position).add(new THREE.Vector3(
+            2.5 + u * 16 + Math.sin(t * 1.2 + k * 0.4) * 0.5,
+            4.0 + Math.sin(u * 7 + t * 1.1) * 3.2,
+            Math.cos(u * 5 + t * 0.9) * 2.6));
+          m.scale.setScalar(polIn);
+        });
+      }
+
+      root.append(el('section', { class: 'band', style: 'padding-bottom:0' },
+        el('div', { class: 'wrap' }, sc.root)));
+    }
+
     /* ===================== 1. finding a site ===================== */
     const s1 = el('section', { class: 'band' });
     const w1 = el('div', { class: 'wrap' });
@@ -75,7 +295,7 @@ export default {
     const f1 = fig({
       title: 'A transcription factor scanning for its site',
       hint: 'drag to orbit · the bars under the helix are the match score at each position',
-      legend: [[PAL.A, 'A'], [PAL.T, 'T'], [PAL.C, 'C'], [PAL.G, 'G'], [PAL.accent, 'score above threshold'], [PAL.accent2, 'bound factor']],
+      legend: [[PAL.A, 'A'], [PAL.T, 'T'], [PAL.C, 'C'], [PAL.G, 'G'], [PAL.accent, 'score above threshold'], [PAL.warn, 'threshold'], [PAL.accent2, 'bound factor']],
       note: 'The scan is a real PWM scan of the sequence shown, using the idealised GATA matrix (WGATAR) described below. The protein body is a cartoon; sliding, hopping and residence times are compressed into one animation. Occupancy is the Hill-type fraction bound at the chosen concentration, not a measurement.'
     });
     w1.append(f1.root);
@@ -102,11 +322,13 @@ export default {
         scores = [];
         for (let i = 0; i <= SEQ_LEN - motifGATA.length; i++) scores.push(score(motifGATA, scanSeq, i));
         const maxS = maxScore(motifGATA);
-        const barGeo = new THREE.BoxGeometry(rise * 0.75, 1, 1.3);
+        const barR = rise * 0.46;
+        const barGeo = new THREE.CapsuleGeometry(barR, 1, 4, 14);
+        const barTall = 1 + 2 * barR;                 // capsule's own height, for scaling
         bars = scores.map((sc, i) => {
           const hgt = Math.max(0.12, (Math.max(0, sc) / maxS) * 6);
           const m = new THREE.Mesh(barGeo, mat(0x2a3744, { rough: 0.6 }));
-          m.scale.y = hgt;
+          m.scale.y = hgt / barTall;
           m.position.set(xOf(i + (motifGATA.length - 1) / 2), -12 + hgt / 2, 0);
           m.userData = { i, sc };
           api.scene.add(m);
@@ -116,29 +338,31 @@ export default {
         // baseline + threshold plane
         const base = new THREE.Mesh(new THREE.BoxGeometry(SEQ_LEN * rise, 0.08, 1.3), mat(0x1e2832, { flat: true }));
         base.position.y = -12; api.scene.add(base);
-        const thrLine = new THREE.Mesh(new THREE.BoxGeometry(SEQ_LEN * rise, 0.06, 1.6), mat(0xff4fa3, { flat: true }));
+        const thrLine = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, SEQ_LEN * rise, 4, 10), mat(PAL.warn, { rough: 0.35, physical: true, clearcoat: 0.5 }));
+        thrLine.rotation.z = Math.PI / 2;
         thrLine.name = 'thr'; api.scene.add(thrLine);
 
         // TF body: two recognition helices on a globular base
         tfBody = new THREE.Group();
-        const core = new THREE.Mesh(new THREE.SphereGeometry(2.1, 20, 16), mat(0xff4fa3, { rough: 0.45 }));
-        core.scale.set(1.25, 1, 1);
+        const core = new THREE.Mesh(new THREE.SphereGeometry(2.6, 32, 24),
+          mat(0xff4fa3, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.55 }));
+        core.scale.set(1.3, 1.05, 1.1);
         tfBody.add(core);
-        [-0.85, 0.85].forEach(dz => {
-          const fingerGeo = new THREE.CapsuleGeometry(0.5, 2.0, 6, 12);
-          const f = new THREE.Mesh(fingerGeo, mat(0xffa0cd, { rough: 0.5 }));
-          f.position.set(0, -2.1, dz);
+        [-1.05, 1.05].forEach(dz => {
+          const fingerGeo = new THREE.CapsuleGeometry(0.72, 2.2, 6, 16);
+          const f = new THREE.Mesh(fingerGeo, mat(0xffa0cd, { rough: 0.32, metal: 0.04, physical: true, clearcoat: 0.5 }));
+          f.position.set(0, -2.4, dz);
           tfBody.add(f);
         });
-        tfBody.add(label('TF', { color: '#ffd4e8', size: 1.6 }).translateY(3.4));
+        tfBody.add(label('TF', { color: '#ffd4e8', size: 1.6 }).translateY(4.1));
         api.scene.add(tfBody);
 
         api.hover(() => bars, hit => {
           const d = hit.object.userData;
           return `position ${d.i + 1}\n${scanSeq.slice(d.i, d.i + motifGATA.length)}\nscore ${d.sc.toFixed(2)} bits (max ${maxS.toFixed(1)})`;
         });
-        api.scene.position.y = 3;
-        fitView(api, 28, SEQ_LEN * rise + 6);
+        api.scene.position.y = 4.4;
+        fitView(api, 25, SEQ_LEN * rise + 10, 1.02);
       },
       tick(api, dt) {
         if (!tfBody) return;
@@ -308,22 +532,25 @@ export default {
     const w3 = el('div', { class: 'wrap' });
     s3.append(w3);
     w3.append(el('div', { class: 'prose' },
-      el('h2', { text: 'Enhancers, and how distance stops mattering' }),
-      el('p', { html: 'Promoters sit at the start of a gene and are where the polymerase assembles. <strong>Enhancers</strong> are separate stretches, typically a few hundred base pairs holding clusters of TF sites, that increase transcription of a target — often from tens or hundreds of kilobases away, sometimes over a megabase, sometimes from the other side of intervening genes they ignore. Silencers do the reverse; insulators, marked by CTCF, block the interaction entirely.' }),
-      el('p', { html: 'Distance stops mattering because chromatin is a flexible polymer: the enhancer and promoter are brought into physical proximity, and the loop is constrained by the architecture you will meet in <em>3D genome</em>. Once together, the TFs, coactivators and Mediator bound at the enhancer form a locally concentrated <strong>hub</strong> — current models describe it as a condensate or a high-local-concentration cloud rather than a rigid wire — which raises the rate at which polymerase initiates at the promoter. Transcription then comes out in <strong>bursts</strong>: enhancer contact raises burst frequency more than burst size.' })));
+      el('h2', { text: 'How many enhancers, and combined how?' }),
+      el('p', { html: 'The showcase above followed one enhancer. Real genes usually have several, and the interesting question is how their contributions combine. Silencers do the reverse of an enhancer; insulators, marked by CTCF, block the interaction entirely. Below, three enhancers compete for contact with one promoter in a toy polymer — raise the factor level at each and watch which ones actually reach it, and what the promoter does with one, two or three contacts.' })));
 
     const f3 = fig({
       title: 'Three enhancers, one promoter',
       hint: 'raise a factor and watch the contact form',
       legend: [['#7aa2ff', 'chromatin'], [PAL.accent, 'promoter'], [PAL.warn, 'enhancer 1'], [PAL.accent2, 'enhancer 2'], ['#c678ff', 'enhancer 3'], ['#ffffff', 'RNA']],
-      note: 'A toy polymer: 48 beads linked by springs, with weak confinement and thermal jitter, plus an attraction between an engaged enhancer and the promoter. Output rate is proportional to the number of enhancers currently in contact, and transcripts are released in bursts of three. Illustrative dynamics, not a fit to measured data.'
+      note: 'A toy polymer: 48 beads linked by springs, with weak confinement, thermal jitter and a short-range repulsion that keeps the chain from collapsing on itself, plus an attraction between an engaged enhancer and the promoter. Output rate is proportional to the number of enhancers currently in contact, and transcripts are released in bursts of three. Illustrative dynamics, not a fit to measured data.'
     });
     w3.append(f3.root);
 
-    const N = 48, PROM = 24, ENH = [6, 20, 42];
+    const N = 48, PROM = 24, ENH = [5, 16, 43];
     const ENH_COL = [PAL.warn, PAL.accent2, '#c678ff'];
     let tfLevel = [0.2, 0.2, 0.2], logic = 'additive';
-    let beads = [], pos = [], vel = [], rnaPool = [], rnaMade = 0, burstT = 0;
+    let beads = [], links = [], pos = [], vel = [], rnaPool = [], rnaMade = 0, burstT = 0;
+    const EXCL = 3.0;                                   // self-avoidance radius
+    const rep3 = Array.from({ length: N }, () => new THREE.Vector3());
+    const tmp3 = new THREE.Vector3();
+    const linkUp = new THREE.Vector3(0, 1, 0), linkD = new THREE.Vector3();
     const out3 = readout();
     f3.stage.append(el('div', { class: 'overlay' }, out3));
 
@@ -331,35 +558,54 @@ export default {
       camera: [0, 0, 70], minDistance: 20, maxDistance: 220, autoRotate: true, autoRotateSpeed: 0.35,
       build(api) {
         const r = rng(5);
-        const beadGeo = new THREE.SphereGeometry(1, 14, 12);
-        const chromMat = mat(0x7aa2ff, { rough: 0.5 });
+        const beadGeo = new THREE.SphereGeometry(1, 24, 18);
+        const chromMat = mat(0x7aa2ff, { rough: 0.38, metal: 0.04, physical: true, clearcoat: 0.45 });
+        const hero = c => mat(c, { rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.6 });
         for (let i = 0; i < N; i++) {
           const ei = ENH.indexOf(i);
-          const m = new THREE.Mesh(beadGeo, i === PROM ? mat(PAL.accent, { rough: 0.3 }) : ei >= 0 ? mat(ENH_COL[ei], { rough: 0.35 }) : chromMat);
-          m.scale.setScalar(i === PROM ? 1.9 : ei >= 0 ? 1.7 : 0.9);
-          const t = (i - N / 2) * 1.25;
-          pos.push(new THREE.Vector3(t, Math.sin(i * 0.6) * 4 + (r() - 0.5) * 2, Math.cos(i * 0.5) * 4 + (r() - 0.5) * 2));
+          const m = new THREE.Mesh(beadGeo, i === PROM ? hero(PAL.accent) : ei >= 0 ? hero(ENH_COL[ei]) : chromMat);
+          m.scale.setScalar(i === PROM ? 2.6 : ei >= 0 ? 2.4 : 1.05);
+          const t = (i - N / 2) * 0.95;
+          pos.push(new THREE.Vector3(t, Math.sin(i * 0.52) * 6.5 + (r() - 0.5) * 2, Math.cos(i * 0.44) * 6.5 + (r() - 0.5) * 2));
           vel.push(new THREE.Vector3());
           m.position.copy(pos[i]);
           api.scene.add(m); beads.push(m);
         }
+        /* linkers: without them the chain reads as loose beads rather than a fibre */
+        const linkGeo = new THREE.CapsuleGeometry(0.55, 1, 5, 14);
+        const linkMat = mat(0x5f7ba8, { rough: 0.45, metal: 0.03, physical: true, clearcoat: 0.3 });
+        for (let i = 0; i < N - 1; i++) {
+          const m = new THREE.Mesh(linkGeo, linkMat);
+          api.scene.add(m); links.push(m);
+        }
+
         const promLab = label('promoter', { color: PAL.accent, size: 2.2 });
         promLab.name = 'promLab'; api.scene.add(promLab);
         ENH.forEach((e, k) => {
           const l = label('E' + (k + 1), { color: ENH_COL[k], size: 2.0 });
           l.name = 'enhLab' + k; api.scene.add(l);
         });
-        fitView(api, 30, 66);
+        fitView(api, 30, 48, 1.03);
       },
       tick(api, dt, tNow) {
         const engaged = tfLevel.map(v => v > 0.5);
         // spring relaxation
         for (let it = 0; it < 2; it++) {
+          /* self-avoidance: without it the chain collapses onto a point within a
+             few seconds and every enhancer reads as "in contact" */
+          for (let i = 0; i < N; i++) rep3[i].set(0, 0, 0);
+          for (let i = 0; i < N; i++) for (let j = i + 2; j < N; j++) {
+            const d2 = pos[i].distanceToSquared(pos[j]);
+            if (d2 > EXCL * EXCL || d2 < 1e-6) continue;
+            const d = Math.sqrt(d2);
+            tmp3.subVectors(pos[i], pos[j]).multiplyScalar((EXCL - d) * 0.28 / d);
+            rep3[i].add(tmp3); rep3[j].sub(tmp3);
+          }
           for (let i = 0; i < N; i++) {
-            const f = new THREE.Vector3();
+            const f = new THREE.Vector3().copy(rep3[i]);
             if (i > 0) f.add(springF(pos[i], pos[i - 1], 1.5));
             if (i < N - 1) f.add(springF(pos[i], pos[i + 1], 1.5));
-            f.addScaledVector(pos[i], -0.012);              // weak confinement
+            f.addScaledVector(pos[i], -0.0025);             // weak confinement
             f.x += (noise(i * 0.7 + tNow * 0.6) - 0.5) * 0.5;   // thermal motion
             f.y += (noise(i * 1.3 + 11 + tNow * 0.5) - 0.5) * 0.9;
             f.z += (noise(i * 0.9 + 23 + tNow * 0.7) - 0.5) * 0.9;
@@ -373,11 +619,18 @@ export default {
           }
         }
         beads.forEach((b, i) => b.position.copy(pos[i]));
+        links.forEach((m, i) => {
+          m.position.copy(pos[i]).add(pos[i + 1]).multiplyScalar(0.5);
+          linkD.subVectors(pos[i + 1], pos[i]);
+          const len = Math.max(0.02, linkD.length());
+          m.quaternion.setFromUnitVectors(linkUp, linkD.divideScalar(len));
+          m.scale.y = len / 2.1;          // capsule geometry is 2·r + 1 units tall
+        });
         const promLab = api.scene.getObjectByName('promLab');
-        if (promLab) promLab.position.copy(pos[PROM]).add(new THREE.Vector3(0, 3.8, 0));
+        if (promLab) promLab.position.copy(pos[PROM]).add(new THREE.Vector3(0, 5.2, 0));
         ENH.forEach((e, k) => {
           const l = api.scene.getObjectByName('enhLab' + k);
-          if (l) l.position.copy(pos[e]).add(new THREE.Vector3(0, -3.0, 0));
+          if (l) l.position.copy(pos[e]).add(new THREE.Vector3(0, -4.4, 0));
           beads[e].material.emissiveIntensity = engaged[k] ? 0.7 : 0.06;
         });
 
@@ -388,7 +641,7 @@ export default {
         if (rate > 0 && burstT <= 0) {
           burstT = 1 / rate;
           for (let k = 0; k < 3; k++) {
-            const s = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 6), mat(0xffffff, { flat: true }));
+            const s = new THREE.Mesh(new THREE.SphereGeometry(0.8, 16, 12), mat(0xffffff, { rough: 0.25, physical: true, clearcoat: 0.5 }));
             s.position.copy(pos[PROM]);
             s.userData.v = new THREE.Vector3((Math.random() - 0.5) * 6, 8 + Math.random() * 4, (Math.random() - 0.5) * 6);
             s.userData.life = 1.6;

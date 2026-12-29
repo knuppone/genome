@@ -23,9 +23,14 @@ function loopWhileVisible(ctx, node, fn) {
 }
 
 const GENE_COL = [PAL.accent, PAL.accent2, PAL.warn, PAL.accent3, '#c678ff'];
+/* the ridge colour: a saturated pink plateau swamped the valleys, which are the
+   part of the surface the reader is meant to look at */
+const RIDGE_COL = '#7d6ba8';
 const GENE_NAME = ['A', 'B', 'C', 'D', 'E'];
 
 /* Hill functions: shared by every simulation on the page */
+const heroMat = c => mat(c, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.55 });
+
 const act = (x, K, n) => Math.pow(x, n) / (Math.pow(K, n) + Math.pow(x, n));
 const rep = (x, K, n) => Math.pow(K, n) / (Math.pow(K, n) + Math.pow(x, n));
 
@@ -130,13 +135,13 @@ export default {
         const col = s > 0 ? PAL.accent : PAL.accent2;
         if (a === b) {
           const p = nodePos(a);
-          const torus = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.1, 8, 28), mat(col, { rough: 0.35 }));
+          const torus = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.16, 14, 40), heroMat(col));
           torus.position.copy(p).multiplyScalar(1.28);
           torus.lookAt(0, 0, 0);
           edgeGroup.add(torus);
           const tip = new THREE.Mesh(
-            s > 0 ? new THREE.ConeGeometry(0.3, 0.6, 12) : new THREE.BoxGeometry(0.8, 0.14, 0.3),
-            mat(col, { rough: 0.3 }));
+            s > 0 ? new THREE.ConeGeometry(0.36, 0.72, 20) : new THREE.CapsuleGeometry(0.13, 0.78, 5, 14).rotateZ(Math.PI / 2),
+            heroMat(col));
           tip.position.copy(p).multiplyScalar(1.1);
           edgeGroup.add(tip);
           continue;
@@ -145,14 +150,14 @@ export default {
         const dir = new THREE.Vector3().subVectors(pb, pa);
         const len = dir.length() - 2.3;
         const start = pa.clone().add(dir.clone().normalize().multiplyScalar(1.15));
-        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, len, 8), mat(col, { rough: 0.4 }));
+        const shaft = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, Math.max(0.05, len - 0.26), 5, 16), heroMat(col));
         shaft.position.copy(start).add(dir.clone().normalize().multiplyScalar(len / 2));
         shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
         edgeGroup.add(shaft);
         const head = s > 0
-          ? new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.62, 12), mat(col, { rough: 0.3 }))
-          : new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.16, 0.3), mat(col, { rough: 0.3 }));
-        head.position.copy(start).add(dir.clone().normalize().multiplyScalar(len + 0.26));
+          ? new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.74, 20), heroMat(col))
+          : new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.85, 5, 14).rotateZ(Math.PI / 2), heroMat(col));
+        head.position.copy(start).add(dir.clone().normalize().multiplyScalar(len - 0.2));
         head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
         edgeGroup.add(head);
       }
@@ -164,9 +169,9 @@ export default {
         graphRoot = new THREE.Group();
         edgeGroup = new THREE.Group();
         graphRoot.add(edgeGroup);
-        const geo = new THREE.SphereGeometry(1.15, 28, 20);
+        const geo = new THREE.SphereGeometry(1.15, 40, 28);
         for (let i = 0; i < NG; i++) {
-          const m = new THREE.Mesh(geo, mat(GENE_COL[i], { rough: 0.3 }));
+          const m = new THREE.Mesh(geo, mat(GENE_COL[i], { rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.6 }));
           m.position.copy(nodePos(i));
           graphRoot.add(m);
           nodeMeshes.push(m);
@@ -176,13 +181,13 @@ export default {
         }
         api.scene.add(graphRoot);
         setPreset('repressilator');
-        fitView(api, 15.5, 15.5, 1.05);
+        fitView(api, 14.6, 14.6, 1.02);
       },
       tick(api, dt) {
         if (simRunning) stepSim(Math.min(0.05, dt) * 1.6);
         for (let i = 0; i < NG; i++) {
           const v = Math.min(1.4, X[i]);
-          nodeMeshes[i].material.emissiveIntensity = 0.08 + v * 1.5;
+          nodeMeshes[i].material.emissiveIntensity = 0.05 + v * 0.34;
           nodeMeshes[i].scale.setScalar(0.72 + v * 0.42);
         }
         traces.render();
@@ -363,8 +368,8 @@ export default {
 
     const f3 = fig({
       title: 'A landscape computed from the dynamics',
-      hint: 'drop a cell · tilt the landscape',
-      legend: [[PAL.accent, 'valley (stable state)'], [PAL.accent2, 'ridge (unstable)'], [PAL.warn, 'a cell']],
+      hint: 'floor axes are gene A and gene B · height is −log occupancy · drop a cell, tilt the landscape',
+      legend: [[PAL.accent, 'valley (occupied often)'], ['#5f8fd6', 'slope'], [RIDGE_COL, 'ridge (rarely occupied)'], [PAL.warn, 'a cell']],
       aspect: '16/9',
       note: 'Quasi-potential of the two-gene mutual-repression switch, computed in your browser: 320 Langevin trajectories of 700 steps each are histogrammed on a 48×48 grid of (A,B) and the surface is −log(occupancy + ε) after smoothing, so the slopes show the paths the dynamics actually take. It is a visualisation of where the dynamics dwell, not a thermodynamic free energy — real regulatory networks are not gradient systems, which is the standard caveat on every Waddington picture.'
     });
@@ -428,12 +433,16 @@ export default {
       if (!surface) return;
       const pos = surface.geometry.attributes.position;
       const col = surface.geometry.attributes.color;
-      const cA = new THREE.Color(PAL.accent), cB = new THREE.Color(PAL.accent2), c = new THREE.Color();
+      const cA = new THREE.Color(PAL.accent), cM = new THREE.Color('#5f8fd6'),
+        cB = new THREE.Color(RIDGE_COL), c = new THREE.Color();
       for (let j = 0; j < LN; j++) for (let i = 0; i < LN; i++) {
         const k = j * LN + i;
         const u = Ufield[k];
         pos.setXYZ(k, (i / (LN - 1) - 0.5) * 10, u * HEIGHT, (j / (LN - 1) - 0.5) * 10);
-        c.copy(cA).lerp(cB, Math.min(1, u * 1.15));
+        /* three stops: a two-stop ramp spent almost all of its range on the
+           plateau and left the valleys indistinguishable from the slopes */
+        if (u < 0.5) c.copy(cA).lerp(cM, u / 0.5);
+        else c.copy(cM).lerp(cB, (u - 0.5) / 0.5);
         col.setXYZ(k, c.r, c.g, c.b);
       }
       pos.needsUpdate = true; col.needsUpdate = true;
@@ -459,10 +468,11 @@ export default {
         api.scene.add(surface);
         const wire = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x0b1016, wireframe: true, transparent: true, opacity: 0.18 }));
         api.scene.add(wire);
-        ball = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 16), mat(PAL.warn, { rough: 0.25, emissive: PAL.warn, emissiveIntensity: 0.8 }));
+        ball = new THREE.Mesh(new THREE.SphereGeometry(0.46, 28, 20),
+          mat(PAL.warn, { rough: 0.22, metal: 0.04, physical: true, clearcoat: 0.6, emissive: PAL.warn, emissiveIntensity: 0.6 }));
         api.scene.add(ball);
         computeLandscape(); refreshSurface();
-        fitView(api, 12, 12, 1.0);
+        fitView(api, 10.6, 11.4, 1.0);
         const d0 = api.camera.position.z;
         api.camera.position.set(d0 * 0.60, d0 * 0.62, d0 * 0.60);
         api.controls.target.set(0, 2.2, 0);
@@ -543,16 +553,30 @@ export default {
       const pad = 46, W2 = Math.max(40, w - pad - 20), H2 = Math.max(40, h - pad - 20);
       c.fillStyle = '#070a0e'; c.fillRect(0, 0, w, h);
       c.strokeStyle = '#1e2832'; c.strokeRect(pad, 14, W2, H2);
+      /* an inset keeps the cloud of zeros off the axis line when A is knocked down */
+      const VMAX = 2.6, IN = 0.04;
+      const px = v => pad + (IN + (1 - 2 * IN) * Math.min(1, v / VMAX)) * W2;
+      const py = v => 14 + H2 * (1 - IN - (1 - 2 * IN) * Math.min(1, v / VMAX));
+      c.font = "500 11px 'IBM Plex Mono', monospace"; c.fillStyle = PAL.ink3;
+      for (let v = 0; v <= VMAX; v += 0.5) {
+        c.strokeStyle = '#131c25';
+        c.beginPath(); c.moveTo(px(v), 14); c.lineTo(px(v), 14 + H2); c.stroke();
+        c.beginPath(); c.moveTo(pad, py(v)); c.lineTo(pad + W2, py(v)); c.stroke();
+        if (v % 1 === 0) {
+          c.textAlign = 'center'; c.fillText(v.toFixed(0), px(v), 14 + H2 + 16);
+          c.textAlign = 'right'; c.fillText(v.toFixed(0), pad - 6, py(v) + 4);
+        }
+      }
       pts.forEach(([a, b]) => {
         c.fillStyle = knockdown ? PAL.warn : PAL.accent3;
-        c.globalAlpha = 0.6;
+        c.globalAlpha = 0.65;
         c.beginPath();
-        c.arc(pad + Math.min(1, a / 2.4) * W2, 14 + H2 * (1 - Math.min(1, b / 2.4)), 3, 0, 7);
+        c.arc(px(a), py(b), 3.6, 0, 7);
         c.fill();
       });
       c.globalAlpha = 1;
       c.fillStyle = PAL.ink3; c.font = "500 11px 'IBM Plex Mono', monospace";
-      c.textAlign = 'center'; c.fillText('gene A', pad + W2 / 2, h - 6);
+      c.textAlign = 'center'; c.fillText('gene A (expression, arbitrary units)', pad + W2 / 2, h - 6);
       c.save(); c.translate(14, 14 + H2 / 2); c.rotate(-Math.PI / 2); c.fillText('gene B', 0, 0); c.restore();
       out4.set(`Pearson r = ${rho.toFixed(2)}\n` +
         (knockdown ? 'A knocked down → B unchanged: no edge A→B'

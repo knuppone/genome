@@ -2,6 +2,7 @@ import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
   canvas2d, quiz, mat, rng, cleanSeq, PAL, BASE_COLOR, THREE
 } from '../kit.js';
+import { fitObject } from '../lib/pdb.js';
 
 const BASES = ['A', 'C', 'G', 'T'];
 
@@ -89,7 +90,8 @@ export default {
     const f1 = fig({
       title: 'A pileup, and the decision made from it',
       hint: 'orbit · change depth, allele fraction, error rate',
-      legend: [['#5a6a78', 'read matching the reference'], [PAL.accent2, 'read carrying the alternate base'], [PAL.warn, 'sequencing error'], [PAL.accent, 'reference']],
+      aspect: '16/9',
+      legend: [['#566a7a', 'read matching the reference'], [PAL.accent2, 'read carrying the alternate base'], [PAL.warn, 'sequencing error'], [BASE_COLOR.A, 'reference A'], [BASE_COLOR.C, 'C'], [BASE_COLOR.G, 'G'], [BASE_COLOR.T, 'T']],
       note: 'Reads are simulated: each read overlapping the site carries the alternate allele with probability equal to the true allele fraction, then every base is corrupted at the error rate you set. The genotype likelihoods and QUAL in the readout are computed from those simulated observations with the standard binomial model, not invented.'
     });
     w1.append(f1.root);
@@ -101,10 +103,16 @@ export default {
     const REF = Array.from({ length: REF_LEN }, () => BASES[Math.floor(refRng() * 4)]);
     const ALT = BASES[(BASES.indexOf(REF[SITE]) + 2) % 4];
 
-    const readMat = mat(0x4a5a68, { rough: 0.6 });
-    const altMat = mat(PAL.accent2, { rough: 0.35, emissive: PAL.accent2, emissiveIntensity: 0.35 });
-    const errMat = mat(PAL.warn, { rough: 0.4 });
-    const refMats = {}; BASES.forEach(b => refMats[b] = mat(BASE_COLOR[b], { rough: 0.4 }));
+    const readMat = mat(0x566a7a, { rough: 0.42, metal: 0.04, physical: true, clearcoat: 0.35 });
+    const altMat = mat(PAL.accent2, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.6, emissive: PAL.accent2, emissiveIntensity: 0.3 });
+    const errMat = mat(PAL.warn, { rough: 0.32, metal: 0.04, physical: true, clearcoat: 0.5 });
+    const refMats = {};
+    BASES.forEach(b => refMats[b] = mat(BASE_COLOR[b], { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.5 }));
+    /* one capsule geometry per role, reused: a read is a rounded bar, not a box with
+       six flat faces and twelve hard edges */
+    const tileGeo = new THREE.CapsuleGeometry(0.3, 0.38, 4, 16);   // lying along x
+    tileGeo.rotateZ(Math.PI / 2);
+    const markGeo = new THREE.CapsuleGeometry(0.34, 0.3, 4, 16);
 
     function simulate() {
       const r = rng(97 + Math.round(cov * 7 + trueVAF * 1000 + errRate * 100000));
@@ -151,38 +159,41 @@ export default {
     function buildPile(api) {
       if (!pileGroup) return;
       while (pileGroup.children.length) pileGroup.remove(pileGroup.children[0]);
-      const boxGeo = new THREE.BoxGeometry(0.86, 0.3, 0.86);
       // reference row
+      const rowH = 0.52;
+      /* the reference strip sits above the reads: the stage's overlay panel is
+         anchored to the bottom-left and would cover it down there */
+      const refY = 0.5 + cov * rowH + 0.9;
       REF.forEach((b, i) => {
-        const m = new THREE.Mesh(boxGeo, refMats[b]);
-        m.position.set(i - REF_LEN / 2, -0.6, 0);
+        const m = new THREE.Mesh(tileGeo, refMats[b]);
+        m.position.set(i - REF_LEN / 2, refY, 0);
         pileGroup.add(m);
       });
-      const rowH = 0.42;
       reads.forEach((rd, k) => {
-        const y = 0.4 + k * rowH;
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(readLen * 0.96, 0.26, 0.8), readMat);
+        const y = 0.5 + k * rowH;
+        const bar = new THREE.Mesh(new THREE.CapsuleGeometry(0.27, readLen * 0.96 - 0.54, 4, 16), readMat);
+        bar.rotation.z = Math.PI / 2;
         bar.position.set(rd.start + readLen / 2 - 0.5 - REF_LEN / 2, y, 0);
         pileGroup.add(bar);
         rd.bases.forEach((b, j) => {
           const pos = rd.start + j;
           if (b === REF[pos]) return;
           const isSiteAlt = pos === SITE && b === ALT;
-          const m = new THREE.Mesh(boxGeo, isSiteAlt ? altMat : errMat);
-          m.position.set(pos - REF_LEN / 2, y + 0.08, 0);
-          m.scale.y = 1.4;
+          const m = new THREE.Mesh(markGeo, isSiteAlt ? altMat : errMat);
+          m.position.set(pos - REF_LEN / 2, y, 0.1);
           pileGroup.add(m);
         });
       });
       // marker column at the site
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.06, Math.max(4, cov * rowH + 2), 0.06), mat(PAL.accent3, { flat: true }));
-      col.position.set(SITE - REF_LEN / 2, (cov * rowH) / 2, -0.45);
+      const colH = Math.max(4, cov * rowH + 1.6);
+      const col = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, colH, 3, 10),
+        mat(PAL.accent3, { rough: 0.4, metal: 0.04 }));
+      col.position.set(SITE - REF_LEN / 2, colH / 2 + 0.2, -0.5);
       pileGroup.add(col);
-      fitView(api, Math.max(14, cov * rowH + 4), REF_LEN + 4);
-      const cy = (cov * rowH) / 2 - 0.5, d = api.camera.position.z;
-      api.controls.target.set(0, cy, 0);
-      api.camera.position.set(d * 0.24, cy + d * 0.18, d * 0.95);
-      api.controls.update(); api.setHome();
+      /* a flat-on view of a pileup is a screenshot of IGV; a shallow three-quarter
+         view keeps every row readable but shows that the reads are stacked objects */
+      pileGroup.rotation.set(0.08, -0.17, 0);
+      fitObject(api, pileGroup, 1.03);
       paintCall();
     }
 

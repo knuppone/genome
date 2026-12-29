@@ -2,6 +2,7 @@ import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
   canvas2d, quiz, mat, label, rng, gauss, PAL, THREE
 } from '../kit.js';
+import { fitObject } from '../lib/pdb.js';
 
 const erf = x => {                                   // Abramowitz–Stegun 7.1.26
   const s = Math.sign(x); x = Math.abs(x);
@@ -103,23 +104,26 @@ export default {
           api.scene.add(line); lines.push(line);
         }
         // frame
-        const frameMat = mat(0x2a3744, { flat: true });
+        /* guide rails and their labels sit in front of the bundle: behind it the
+           text was landing on top of the traces */
+        const frameMat = mat(0x2c3a49, { rough: 0.7 });
+        const railGeo = new THREE.CapsuleGeometry(0.1, 80, 4, 10).rotateZ(Math.PI / 2);
         [[0, 'lost'], [0.5, ''], [1, 'fixed']].forEach(([p, t]) => {
-          const g = new THREE.Mesh(new THREE.BoxGeometry(80, 0.06, 0.06), frameMat);
-          g.position.set(0, Y(p), -18);
+          const g = new THREE.Mesh(railGeo, frameMat);
+          g.position.set(0, Y(p), -19);
           api.scene.add(g);
-          const l = label(t ? `${t} (p=${p})` : 'p = 0.5', { color: PAL.ink3, size: 2.0 });
-          l.position.set(-46, Y(p), -18);
+          const l = label(t ? `${t} (p = ${p})` : 'p = 0.5', { color: PAL.ink3, size: 1.9 });
+          l.position.set(-47, Y(p), -19);
           api.scene.add(l);
         });
-        const axl = label('generations →', { color: PAL.ink3, size: 2.2 });
-        axl.position.set(0, -18, -18); api.scene.add(axl);
-        const repl = label('20 independent populations', { color: PAL.ink3, size: 2.4 });
-        repl.position.set(0, 18, 0); api.scene.add(repl);
+        const axl = label('generations →', { color: PAL.ink3, size: 2.4 });
+        axl.position.set(33, Y(1) + 5.0, -19); api.scene.add(axl);
+        const repl = label('20 independent populations, one line each', { color: PAL.ink3, size: 2.4 });
+        repl.position.set(0, Y(1) + 5.0, -19); api.scene.add(repl);
         resetSim();
-        fitView(api, 46, 108);
+        fitView(api, 44, 116, 1.0);
         const R = api.camera.position.length();
-        api.camera.position.set(-0.26, 0.2, 0.95).setLength(R * 1.02);
+        api.camera.position.set(-0.26, 0.2, 0.95).setLength(R * 1.0);
         api.controls.update();
         api.setHome();
       },
@@ -222,9 +226,9 @@ export default {
       const { pcs, eigs, trace, popOf, n } = simulateAndProject();
       const scale = 13;
       if (!dots.length) {
-        const g = new THREE.SphereGeometry(0.42, 10, 8);
+        const g = new THREE.SphereGeometry(0.62, 20, 16);
         for (let i = 0; i < n; i++) {
-          const m = new THREE.Mesh(g, mat(POP_COL[popOf[i]], { rough: 0.35 }));
+          const m = new THREE.Mesh(g, mat(POP_COL[popOf[i]], { rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.55 }));
           api2.scene.add(m); dots.push(m);
         }
       }
@@ -246,14 +250,15 @@ export default {
         api2 = api;
         rebuildPCA();
         ['PC1', 'PC2', 'PC3'].forEach((t, i) => {
-          const l = label(t, { color: PAL.ink3, size: 2.0 });
-          l.position.set(i === 0 ? 17 : 0, i === 1 ? 17 : 0, i === 2 ? 17 : 0);
+          const l = label(t, { color: PAL.ink3, size: 1.7 });
+          l.position.set(i === 0 ? 15.2 : 0, i === 1 ? 15.2 : 0, i === 2 ? 15.2 : 0);
           api.scene.add(l);
         });
-        const ax = new THREE.AxesHelper(15);
-        ax.material.transparent = true; ax.material.opacity = 0.25;
+        const ax = new THREE.AxesHelper(14.5);
+        ax.material.transparent = true; ax.material.opacity = 0.3;
         api.scene.add(ax);
-        fitView(api, 40, 40);
+        api.scene.position.y = 1.6;
+        fitView(api, 35.5, 35.5, 1.0);
       }
     });
     f2.controls.append(
@@ -273,6 +278,8 @@ export default {
       title: 'From genotypes to a Manhattan plot, and back into the block',
       hint: 'change the sample size and look at which SNP wins',
       aspect: '16/9',
+      legend: [['#35506a', 'unlinked marker (low r²)'], [PAL.accent, 'high r² with the causal variant'],
+      [PAL.accent2, 'the causal variant'], [PAL.warn, '95% credible set']],
       note: 'Simulated with a fixed seed: 1 800 null markers plus one 200-marker region containing a single causal variant, with LD falling off with distance. Association z-scores are drawn from the implied non-centrality, so the plot reacts to sample size in the same way a real study does. No real cohort data is used.'
     });
     w3.append(f3.root);
@@ -331,17 +338,27 @@ export default {
       const zy = top + manH + 34, zh = h - zy - 24;
       c.fillStyle = PAL.ink3; c.font = "500 11px 'IBM Plex Mono', monospace";
       c.fillText('the associated region, coloured by r² with the causal variant', gap, zy - 8);
-      const zx = s => gap + (s.i / 200) * (w - gap * 2);
+      const zx = s => gap + 26 + (s.i / 200) * (w - gap * 2 - 26);
       const zY = lp => zy + zh - Math.min(1, lp / 30) * zh;
-      c.strokeStyle = '#1e2832'; c.strokeRect(gap, zy, w - gap * 2, zh);
+      c.strokeStyle = '#1e2832'; c.strokeRect(gap + 26, zy, w - gap * 2 - 26, zh);
+      c.font = "500 10px 'IBM Plex Mono', monospace"; c.textAlign = 'right';
+      [0, 10, 20].forEach(v => {
+        c.fillStyle = PAL.ink3; c.fillText(String(v), gap + 20, zY(v) + 3);
+      });
       gwas.region.forEach(s => {
         const lp = -Math.log10(pFromZ(s.z));
         const t = s.r2;
-        c.fillStyle = s.i === gwas.causal ? '#ff4fa3' : `rgba(46,230,194,${0.25 + 0.75 * t})`;
+        /* an r² ramp in colour, not opacity: at low alpha the unlinked markers
+           simply disappeared instead of reading as low-r² neighbours */
+        const col = [Math.round(53 + (46 - 53) * t), Math.round(80 + (230 - 80) * t), Math.round(106 + (194 - 106) * t)];
+        c.fillStyle = s.i === gwas.causal ? PAL.accent2 : `rgb(${col[0]},${col[1]},${col[2]})`;
         const inCred = showCredible && gwas.cred.has(s.i);
-        c.beginPath(); c.arc(zx(s), zY(lp), inCred ? 4.4 : 2.6, 0, 7); c.fill();
-        if (inCred) { c.strokeStyle = '#ffb02e'; c.lineWidth = 1.2; c.stroke(); }
+        c.beginPath(); c.arc(zx(s), zY(lp), s.i === gwas.causal ? 5 : inCred ? 4.4 : 2.8, 0, 7); c.fill();
+        if (inCred) { c.strokeStyle = PAL.warn; c.lineWidth = 1.2; c.stroke(); }
+        if (s.i === gwas.causal) { c.strokeStyle = '#ffffff'; c.lineWidth = 1.2; c.stroke(); }
       });
+      c.fillStyle = PAL.ink3; c.textAlign = 'center'; c.font = "500 10px 'IBM Plex Mono', monospace";
+      c.fillText('marker position within the region  ·  −log₁₀ p on the vertical axis', gap + 26 + (w - gap * 2 - 26) / 2, zy + zh + 14);
       const topLp = -Math.log10(pFromZ(gwas.top.z));
       c.strokeStyle = '#ffffff55'; c.beginPath();
       c.arc(zx(gwas.top), zY(topLp), 7, 0, 7); c.stroke();

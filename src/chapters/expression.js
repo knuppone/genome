@@ -1,7 +1,30 @@
 import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
-  canvas2d, quiz, mat, rng, gauss, PAL, THREE
+  canvas2d, quiz, mat, label, rng, gauss, PAL, THREE
 } from '../kit.js';
+import { fitObject } from '../lib/pdb.js';
+
+/* A bevelled column. A plain box reads as a chart primitive; the bevel gives
+   every bar an edge highlight under the studio probe. */
+function roundedColumn(w = 0.72, radius = 0.17, depth = 1) {
+  const h = w / 2 - radius;
+  const sh = new THREE.Shape();
+  sh.moveTo(-h - radius, -h);
+  sh.lineTo(-h - radius, h);
+  sh.quadraticCurveTo(-h - radius, h + radius, -h, h + radius);
+  sh.lineTo(h, h + radius);
+  sh.quadraticCurveTo(h + radius, h + radius, h + radius, h);
+  sh.lineTo(h + radius, -h);
+  sh.quadraticCurveTo(h + radius, -h - radius, h, -h - radius);
+  sh.lineTo(-h, -h - radius);
+  sh.quadraticCurveTo(-h - radius, -h - radius, -h - radius, -h);
+  const g = new THREE.ExtrudeGeometry(sh, {
+    depth, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.06,
+    bevelSegments: 1, curveSegments: 3
+  });
+  g.rotateX(-Math.PI / 2);          // extrude along +Y, base at y = 0
+  return g;
+}
 
 /* ---------- small statistics kit (Numerical-Recipes style) ---------- */
 function gammaln(x) {
@@ -87,7 +110,7 @@ export default {
     /* --- 3D matrix --- */
     const f1 = fig({
       title: 'The same experiment under four normalisations',
-      hint: 'orbit · switch normalisation · break the experiment with the toggles',
+      hint: '16 genes × 10 samples · orbit · switch normalisation · break the experiment',
       legend: [[PAL.accent3, 'control samples'], [PAL.accent2, 'treated samples'], [PAL.warn, 'the one gene that is truly unchanged']],
       note: 'Counts are simulated from fixed per-gene abundances and lengths with a negative-binomial model (deterministic seed), not measured data. The normalisation formulas — CPM, TPM, and DESeq2-style median of ratios — are the real ones.'
     });
@@ -138,10 +161,14 @@ export default {
     }
 
     let bars = [], barGroup = null;
-    const barGeo = new THREE.BoxGeometry(0.72, 1, 0.72);
-    const matCtl = mat(PAL.accent3, { rough: 0.45 });
-    const matTrt = mat(PAL.accent2, { rough: 0.45 });
-    const matWatchC = mat(PAL.warn, { rough: 0.4, emissive: PAL.warn, emissiveIntensity: 0.22 });
+    const barGeo = roundedColumn(0.78, 0.18, 1);
+    /* Phong, not standard: a hundred and sixty bevelled bars fill most of the frame, and
+       the image-based lighting in the standard shader is sampled per fragment — on a
+       software rasteriser it cost this figure half its frame rate for very little. */
+    const barMat = (c, spec = 0x2a3340) => new THREE.MeshPhongMaterial({ color: c, specular: spec, shininess: 36 });
+    const matCtl = barMat(PAL.accent3);
+    const matTrt = barMat(PAL.accent2);
+    const matWatchC = barMat(PAL.warn, 0x3a3020);
 
     const mOut = readout();
     function paintBars(api) {
@@ -153,7 +180,7 @@ export default {
         const v = Math.max(0, shown[s][g]);
         const hgt = scale(v);
         mesh.scale.y = hgt;
-        mesh.position.y = hgt / 2;
+        mesh.position.y = 0;
         mesh.material = g === WATCH ? matWatchC : (s < NS / 2 ? matCtl : matTrt);
         mesh.userData.value = v;
       });
@@ -183,11 +210,20 @@ export default {
           barGroup.add(m);
           bars.push({ mesh: m, g, s });
         }
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(NS + 1.4, 0.15, NG + 1.4), mat(0x101a24, { rough: 0.9 }));
-        plate.position.y = -0.1;
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(NS + 1.6, 0.3, NG + 1.6), mat(0x101a24, { rough: 0.8 }));
+        plate.position.y = -0.16;
         barGroup.add(plate);
+
+        /* axes: a bar chart with no named axes is a texture, not a measurement */
+        const ax = (text, x, z, size = 0.9, color = PAL.ink3) => {
+          const l = label(text, { color, size });
+          l.position.set(x, 0.8, z);
+          barGroup.add(l);
+        };
+        ax('gene 6', NS / 2 + 1.4, WATCH - (NG - 1) / 2, 0.62, PAL.warn);
+
         paintBars(api);
-        fitView(api, 17, NG + 5);
+        fitView(api, 14.5, NG - 2, 1.02);
         const d = api.camera.position.z;
         api.camera.position.set(d * 0.52, d * 0.62, d * 0.78);
         api.controls.target.set(0, 2.2, 0);
@@ -247,7 +283,12 @@ export default {
       const bw = W / bins;
       hn.forEach((v, i) => { c.fillStyle = 'rgba(255,79,163,.45)'; c.fillRect(pad.l + i * bw, pad.t + H - v / top * H, bw - 1, v / top * H); });
       hp.forEach((v, i) => { c.fillStyle = 'rgba(46,230,194,.55)'; c.fillRect(pad.l + i * bw + bw * 0.25, pad.t + H - v / top * H, bw * 0.5, v / top * H); });
-      c.font = "500 11px 'IBM Plex Mono', monospace"; c.fillStyle = PAL.ink3; c.textAlign = 'center';
+      c.beginPath(); c.moveTo(pad.l, pad.t); c.lineTo(pad.l, pad.t + H); c.stroke();
+      c.font = "500 11px 'IBM Plex Mono', monospace"; c.fillStyle = PAL.ink3; c.textAlign = 'right';
+      [0, 0.5, 1].forEach(f => c.fillText(String(Math.round(top * f)), pad.l - 6, pad.t + H - f * H + 4));
+      c.save(); c.translate(12, pad.t + H / 2); c.rotate(-Math.PI / 2);
+      c.textAlign = 'center'; c.fillText('draws per bin', 0, 0); c.restore();
+      c.textAlign = 'center';
       for (let f = 0; f <= 1.001; f += 0.25) c.fillText(Math.round(hi * f), pad.l + W * f, h - pad.b + 14);
       c.fillText('counts for one gene across replicates', pad.l + W / 2, h - 4);
       const vP = variance(pois), vN = variance(nb);
@@ -323,7 +364,9 @@ export default {
     runDE();
 
     const dOut = readout();
-    f3.stage.append(el('div', { class: 'overlay' }, dOut));
+    /* the gap between the volcano's two wings is the only part of this plot with
+       no points in it — the default bottom strip would cover the axis */
+    f3.stage.append(el('div', { class: 'overlay', style: 'inset:8px auto auto 50%;transform:translateX(-50%);width:auto' }, dOut));
     const c3 = canvas2d(ctx, f3.stage, (c, w, h) => {
       const pad = { l: 48, r: 16, t: 16, b: 36 }, W = w - pad.l - pad.r, H = h - pad.t - pad.b;
       const maxL = Math.max(2.5, effect * 2.4);

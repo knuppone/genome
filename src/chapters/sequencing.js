@@ -2,8 +2,42 @@ import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
   canvas2d, quiz, mat, rng, gauss, PAL, BASE_COLOR, THREE
 } from '../kit.js';
+import { fitObject } from '../lib/pdb.js';
 
 const BASES = ['A', 'C', 'G', 'T'];
+
+/* A disc with a true bevelled rim, built as a lathe. A cylinder's rim is a hard
+   90-degree edge, and under the environment probe that edge is the thing that makes
+   a shape read as a primitive rather than an object. */
+function bevelDisc(r = 6.4, h = 0.35, bevel = 0.18, seg = 64) {
+  const pts = [new THREE.Vector2(0.0001, -h)];
+  const n = 6;
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * Math.PI / 2;
+    pts.push(new THREE.Vector2(r - bevel + Math.sin(a) * bevel, -h + bevel - Math.cos(a) * bevel));
+  }
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * Math.PI / 2;
+    pts.push(new THREE.Vector2(r - bevel + Math.cos(a) * bevel, h - bevel + Math.sin(a) * bevel));
+  }
+  pts.push(new THREE.Vector2(0.0001, h));
+  return new THREE.LatheGeometry(pts, seg);
+}
+
+/* A pore as a solid of revolution with a real wall thickness: up the bore, over the
+   lip, down the outside. An open cylinder shows its own inside face. */
+function poreGeometry(seg = 56) {
+  // A closed solid of revolution: up the outside, over the lip, down the bore and
+  // across the base. Nothing open, nothing single-sided, no visible inside face.
+  const V = (x, y) => new THREE.Vector2(x, y);
+  const pts = [
+    V(1.25, -1.6), V(1.22, -0.6), V(1.30, 0.15), V(1.72, 0.75), V(2.00, 1.30), V(1.98, 1.55),
+    V(1.72, 1.64),
+    V(1.46, 1.46), V(1.16, 0.80), V(0.99, 0.10), V(0.96, -0.70), V(0.98, -1.58),
+    V(1.25, -1.6)
+  ];
+  return new THREE.LatheGeometry(pts, seg);
+}
 
 export default {
   title: 'Reading DNA',
@@ -42,10 +76,13 @@ export default {
 
     const bright = {}, dim = {};
     BASES.forEach(b => {
-      bright[b] = mat(BASE_COLOR[b], { emissive: BASE_COLOR[b], emissiveIntensity: 0.85, rough: 0.25 });
-      dim[b] = mat(BASE_COLOR[b], { rough: 0.62, metal: 0.05 });
+      bright[b] = mat(BASE_COLOR[b], {
+        emissive: BASE_COLOR[b], emissiveIntensity: 0.8,
+        rough: 0.24, metal: 0.04, physical: true, clearcoat: 0.6
+      });
+      dim[b] = mat(BASE_COLOR[b], { rough: 0.7, metal: 0.03 });
     });
-    const greyMat = mat(0x5a6a78, { rough: 0.7 });
+    const greyMat = mat(0x6a7a88, { rough: 0.45, metal: 0.04, physical: true, clearcoat: 0.3 });
 
     let group, strands = [], pool = [], sphereGeo, noiseRng = rng(99);
 
@@ -73,15 +110,19 @@ export default {
       build(api) {
         group = new THREE.Group();
         api.scene.add(group);
-        sphereGeo = new THREE.SphereGeometry(0.3, 14, 10);
+        sphereGeo = new THREE.SphereGeometry(0.33, 14, 10);  // ~900 of these: keep the budget honest
 
         // flow-cell floor
-        const floor = new THREE.Mesh(new THREE.CylinderGeometry(6.4, 6.4, 0.35, 48),
-          mat(0x101a24, { rough: 0.85, metal: 0.3 }));
+        /* the lane floor: an unlit plate. Under the studio probe a lit material of any
+           darkness turns into a bright dome that swallows the frame, and the floor is
+           background here, not subject */
+        const floor = new THREE.Mesh(bevelDisc(5.4, 0.34, 0.22),
+          mat(0x121b24, { flat: true }));
         floor.position.y = -0.2;
         group.add(floor);
 
-        const stalkGeo = new THREE.CylinderGeometry(0.075, 0.075, 1.6, 6);
+        // capsules, not cylinders: an open tube end is visible on every one of these
+        const stalkGeo = new THREE.CapsuleGeometry(0.1, 1.4, 3, 10);
         for (let i = 0; i < N_STRANDS; i++) {
           const [x, z] = strandXZ(i);
           const stalk = new THREE.Mesh(stalkGeo, greyMat);
@@ -89,9 +130,9 @@ export default {
           group.add(stalk);
           strands.push({ x, z, beads: [] });
         }
-        fitView(api, 15, 15);
-        api.camera.position.set(0, 4.6, 11.5);
-        api.controls.target.set(0, 1.5, 0);
+        fitView(api, 12.6, 12.6, 1.02);
+        api.camera.position.set(0, 4.5, 11.0);
+        api.controls.target.set(0, 2.0, 0);
         api.controls.update();
         api.setHome();
       },
@@ -109,7 +150,7 @@ export default {
 
     /* the strands grow upward; drift the camera with the tips */
     function follow(api) {
-      const want = Math.max(1.5, 1.1 + (cycle - KEEP * 0.55) * RISE);
+      const want = Math.max(2.0, 1.1 + (cycle - KEEP * 0.55) * RISE);
       const dy = (want - api.controls.target.y) * 0.06;
       if (Math.abs(dy) < 1e-4) return;
       api.controls.target.y += dy;
@@ -303,8 +344,8 @@ export default {
       el('p', { html: 'A <strong>nanopore</strong> does away with polymerases and cameras. A protein pore sits in a membrane with a voltage across it; ions flow through and you measure the current, about 100 picoamps. A motor protein ratchets a single DNA strand through the pore, and whichever bases are inside the constriction partially block the flow. The result is a <em>squiggle</em>: a current trace over time. Turning that trace into letters is a machine-learning problem — the signal at any instant depends on roughly five consecutive bases, so the basecaller is a sequence model trained on reads with known answers. Every improvement in accuracy over the last decade came from better pores and better neural networks, not from new chemistry.' })));
 
     const f3 = fig({
-      title: 'A strand through a pore, and the current it produces',
-      hint: 'orbit the pore · change speed and noise · watch the homopolymer',
+      title: 'A strand through a pore',
+      hint: 'orbit · speed · noise',
       note: 'The pore and membrane are schematic. The current level for each 5-mer is drawn from a fixed pseudo-random table rather than measured values, so the shape of the problem is right but the numbers are illustrative. The homopolymer stretch marked in the trace is the real failure mode: identical consecutive k-mers produce a flat signal with no cue to how many bases passed.'
     });
     w3.append(f3.root);
@@ -331,29 +372,39 @@ export default {
     makeViewer(ctx, f3.stage, {
       camera: [0, 1, 16], minDistance: 6, maxDistance: 46,
       build(api) {
-        const membrane = new THREE.Mesh(new THREE.BoxGeometry(11, 0.7, 8), mat(0x16222c, { rough: 0.9, transparent: true, opacity: 0.85 }));
+        /* the membrane as a bevelled disc of bilayer rather than a box: a slab with
+           four hard corners is the most diagrammatic shape in the chapter */
+        /* unlit: a lit slab under the studio probe turns into a bright dome that
+           takes over the frame, and the bilayer is background to the strand */
+        const memMat = mat(0x16222c, { flat: true });
+        const membrane = new THREE.Mesh(bevelDisc(3.4, 0.46, 0.26, 72), memMat);
         api.scene.add(membrane);
-        const pore = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.9, 2.6, 24, 1, true), mat(0x2b6f8f, { rough: 0.4, metal: 0.3 }));
-        pore.material.side = THREE.DoubleSide;
+        const pore = new THREE.Mesh(poreGeometry(56),
+          mat(0x2a6b88, { rough: 0.36, metal: 0.04, physical: true, clearcoat: 0.5 }));
         api.scene.add(pore);
-        const motor = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.45, 10, 24), mat(PAL.accent2, { rough: 0.45 }));
-        motor.rotation.x = Math.PI / 2; motor.position.y = 1.7;
+        const motor = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.26, 18, 48),
+          mat(PAL.accent2, { rough: 0.32, metal: 0.04, physical: true, clearcoat: 0.5 }));
+        motor.rotation.x = Math.PI / 2; motor.position.y = 1.92;
         api.scene.add(motor);
         strandGroup = new THREE.Group();
         api.scene.add(strandGroup);
-        const g = new THREE.SphereGeometry(0.3, 12, 9);
-        const mats = {}; BASES.forEach(b => mats[b] = mat(BASE_COLOR[b], { rough: 0.35 }));
+        const g = new THREE.SphereGeometry(0.34, 18, 13);
+        const mats = {};
+        BASES.forEach(b => mats[b] = mat(BASE_COLOR[b], { rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.55 }));
         poreSeq.forEach((b, i) => {
           const m = new THREE.Mesh(g, mats[b]);
           strandGroup.add(m); beadsP.push(m);
         });
-        backbone = new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints(beadsP.map(() => new THREE.Vector3())),
-          new THREE.LineBasicMaterial({ color: 0x5f7484 }));
+        /* backbone as capsules between consecutive bases: a THREE.Line is one pixel
+           wide whatever the camera does, which reads as a diagram annotation */
+        const linkGeo = new THREE.CapsuleGeometry(0.11, 1, 3, 10);
+        const linkMat = mat(0x6f8696, { rough: 0.4, metal: 0.04, physical: true, clearcoat: 0.3 });
+        backbone = new THREE.Group();
+        for (let i = 0; i < beadsP.length - 1; i++) backbone.add(new THREE.Mesh(linkGeo, linkMat));
         api.scene.add(backbone);
         placeBeads(0);
-        fitView(api, 17, 17);
-        api.camera.position.set(5.5, 2.5, 13);
+        fitView(api, 11.6, 11.6, 1.02);
+        api.camera.position.set(3.2, 1.5, 11.2);
         api.controls.target.set(0, 0, 0);
         api.controls.update(); api.setHome();
       },
@@ -370,18 +421,27 @@ export default {
         traceCv.render();
       }
     });
+    const _up = new THREE.Vector3(0, 1, 0), _d = new THREE.Vector3();
     function placeBeads(frac) {
       if (!strandGroup) return;
-      const step = 0.56, pts = [];
+      const step = 0.56;
       beadsP.forEach((m, i) => {
         const d = (i - poreIdx - frac);
         const y = d * step;
         const rad = 0.24, a = i * 0.75;
         m.position.set(Math.cos(a) * rad, y, Math.sin(a) * rad);
-        m.visible = Math.abs(y) < 8;
-        pts.push(m.position.clone());
+        m.visible = Math.abs(y) < 4.3;
       });
-      if (backbone) backbone.geometry.setFromPoints(pts);
+      if (!backbone) return;
+      backbone.children.forEach((seg, i) => {
+        const a = beadsP[i].position, b = beadsP[i + 1].position;
+        seg.visible = beadsP[i].visible && beadsP[i + 1].visible;
+        if (!seg.visible) return;
+        _d.subVectors(b, a);
+        seg.position.copy(a).add(b).multiplyScalar(0.5);
+        seg.scale.set(1, Math.max(0.05, _d.length()), 1);
+        seg.quaternion.setFromUnitVectors(_up, _d.clone().normalize());
+      });
     }
     const traceCv = canvas2d(ctx, traceMount, (c, w, h) => {
       c.fillStyle = PAL.ink3; c.font = "500 10.5px 'IBM Plex Mono', monospace";

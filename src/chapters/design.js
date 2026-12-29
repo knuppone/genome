@@ -1,7 +1,9 @@
 import {
   el, fig, makeViewer, fitView, slider, segmented, button, readout, canvas2d, quiz,
-  cleanSeq, revComp, translate, mat, label, rng, gauss, PAL, BASE_COLOR, THREE
+  cleanSeq, revComp, translate, mat, label, rng, gauss, showcase, contactShadow,
+  PAL, BASE_COLOR, THREE
 } from '../kit.js';
+import { fitObject } from '../lib/pdb.js';
 import { buildHelix, backbonePoint, B_DNA } from '../lib/helix.js';
 
 /* A model exon read in frame from index 0, so that every repair outcome has a
@@ -60,6 +62,234 @@ export default {
 
   async render(root, ctx) {
 
+    /* ====================== 0. showcase: the cut itself ====================== */
+    /* The first section of this chapter used to spend four paragraphs describing a
+       sequence of events — PAM, R-loop, seed check, blunt cut — that is far easier to
+       watch than to read. The showcase carries that narrative; the prose below it is
+       now only what the picture cannot say. */
+    {
+      const WIN = 40;                               // bases of TARGET drawn here
+      const SEQ = TARGET.slice(0, WIN);
+      const PAM_I = 27;                             // AGG at 27–29
+      const PROTO_FROM = 7, PROTO_TO = 26;
+      const CUT_I = 24;                             // blunt break 3 bp from the PAM
+      const RISE_S = B_DNA.rise;
+      const yOfS = i => i * RISE_S - ((WIN - 1) * RISE_S) / 2;
+
+      let axis = null, stage = 0, cutShift = 0;
+      const hero = c => mat(c, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.55 });
+
+      /* local point on the duplex: base index, angle round the helix, radius */
+      function local(i, deg, rad) {
+        const a = THREE.MathUtils.degToRad(i * B_DNA.twist + deg);
+        const shift = (stage >= 3 && i > CUT_I) ? cutShift : 0;
+        return new THREE.Vector3(Math.cos(a) * rad, yOfS(i) + shift, Math.sin(a) * rad);
+      }
+      const anchor = (i, deg, rad) => () => axis
+        ? axis.localToWorld(local(i, deg, rad))
+        : new THREE.Vector3();
+
+      /* A nuclease drawn as two lobes clamped round the duplex — the real enzyme is a
+         bilobed clamp, so the shape is honest even though the surface is not. */
+      function buildCas9() {
+        const g = new THREE.Group();
+        const body = hero(0x47596b);
+        const lobe = (rx, ry, rz, x, y, z, m) => {
+          const s = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 20), m || body);
+          s.scale.set(rx, ry, rz); s.position.set(x, y, z);
+          return s;
+        };
+        g.add(lobe(4.6, 4.0, 4.2, 0, 1.4, 0));
+        g.add(lobe(3.5, 3.1, 3.4, -0.5, -4.0, 0.4, hero(0x35465a)));
+        g.add(lobe(2.3, 2.1, 2.3, 1.9, 5.0, -0.8, hero(0x5a7088)));
+        /* the recognition lobe reaches round toward the PAM */
+        g.add(lobe(1.8, 3.2, 1.8, -3.2, 2.6, -2.2, hero(0x3d5064)));
+        return g;
+      }
+
+      /* the whole model, rebuilt per narrative stage */
+      function buildStage(api) {
+        if (axis) { api.scene.remove(axis.parent); disposeTree(axis.parent); }
+        const root3 = new THREE.Group();
+        axis = new THREE.Group();
+        axis.rotation.z = -Math.PI / 2;              // lay the duplex along the wide axis
+        root3.add(axis);
+        root3.rotation.set(0.12, -0.34, -0.42);
+        api.scene.add(root3);
+
+        cutShift = stage === 3 ? 3.4 : stage === 4 ? 0.6 : 0;
+
+        if (stage < 3) {
+          const h = buildHelix(THREE, SEQ, { style: 'ball', detail: 'hero' });
+          /* with the guide in place the non-target strand is pushed out of the duplex:
+             that bulge is the R-loop, and without it the figure would only assert it */
+          if (stage >= 1) {
+            for (const pair of h.userData.pairs || []) {
+              const i = pair.userData.i;
+              if (i < PROTO_FROM || i > PROTO_TO) continue;
+              const p1 = backbonePoint(THREE, i, 0, B_DNA);
+              for (const ch of pair.children) {
+                if (ch.userData.role === 'hbond') ch.visible = false;
+                if (ch.userData.role === 'base' && ch.position.distanceTo(p1) > B_DNA.radius * 0.9) {
+                  ch.position.x *= 1.95; ch.position.z *= 1.95;
+                }
+              }
+            }
+          }
+          axis.add(h);
+        } else {
+          const left = SEQ.slice(0, CUT_I);
+          const right = stage === 4 ? SEQ.slice(CUT_I + 1) : SEQ.slice(CUT_I);
+          const hL = buildHelix(THREE, left, { style: 'ball', detail: 'hero', center: false });
+          const hR = buildHelix(THREE, right, { style: 'ball', detail: 'hero', center: false });
+          const base = -((WIN - 1) * RISE_S) / 2;
+          hL.position.y = base;
+          hR.position.y = base + CUT_I * RISE_S + cutShift;
+          hR.rotation.y = THREE.MathUtils.degToRad(CUT_I * B_DNA.twist);
+          axis.add(hL, hR);
+        }
+
+        /* PAM markers: every NGG, with the engaged one bright */
+        for (const s of findSites(SEQ)) {
+          const on = stage >= 1 && s.pam === PAM_I;
+          const m = new THREE.Mesh(new THREE.SphereGeometry(on ? 1.6 : 1.1, 24, 18),
+            mat(PAL.warn, {
+              rough: 0.25, metal: 0.05, physical: true, clearcoat: 0.6,
+              emissive: PAL.warn, emissiveIntensity: on ? 1.0 : 0.3
+            }));
+          m.position.copy(local(s.pam + 1, s.strand === 1 ? 0 : B_DNA.minorOffset, B_DNA.radius + 1.5));
+          axis.add(m);
+        }
+
+        /* R-loop: guide RNA paired with the target strand, other strand pushed out */
+        if (stage >= 1 && stage <= 3) {
+          const pts = [];
+          for (let i = PROTO_FROM; i <= PROTO_TO; i++) pts.push(local(i, B_DNA.minorOffset / 2, B_DNA.radius * 0.42));
+          const curve = new THREE.CatmullRomCurve3(pts);
+          const rna = new THREE.Mesh(new THREE.TubeGeometry(curve, 90, 0.62, 16, false),
+            mat(PAL.accent2, { rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.6 }));
+          axis.add(rna);
+          const capG = new THREE.SphereGeometry(0.62, 16, 12);
+          [0, 1].forEach(t => {
+            const c = new THREE.Mesh(capG, rna.material);
+            c.position.copy(curve.getPoint(t));
+            axis.add(c);
+          });
+          /* the sgRNA scaffold loops away from the duplex, gripped by the protein */
+          const sc = [];
+          for (let k = 0; k <= 10; k++) {
+            const t = k / 10;
+            sc.push(new THREE.Vector3(
+              Math.cos(Math.PI * 2 * t) * 3.0 - 7.0 - 3.0,
+              yOfS(PROTO_TO) + 2.0 + t * 1.4,
+              Math.sin(Math.PI * 2 * t) * 3.0 + 2.0));
+          }
+          const scaf = new THREE.Mesh(
+            new THREE.TubeGeometry(new THREE.CatmullRomCurve3(sc), 80, 0.55, 14, false),
+            mat('#c678ff', { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.5 }));
+          axis.add(scaf);
+        }
+
+        /* the break itself */
+        if (stage === 3) {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(B_DNA.radius + 1.1, 0.34, 16, 48),
+            mat('#ff4d5e', { emissive: '#ff4d5e', emissiveIntensity: 1.6, rough: 0.3 }));
+          ring.rotation.x = Math.PI / 2;
+          ring.position.y = yOfS(CUT_I) + cutShift * 0.5;
+          axis.add(ring);
+        }
+        if (stage === 4) {
+          const scar = new THREE.Mesh(new THREE.SphereGeometry(1.6, 24, 18),
+            mat(PAL.accent, { emissive: PAL.accent, emissiveIntensity: 0.8, rough: 0.3 }));
+          scar.position.copy(local(CUT_I, 0, 0));
+          axis.add(scar);
+        }
+
+        /* the enzyme */
+        if (stage <= 3) {
+          const cas = buildCas9();
+          const at = stage === 0 ? 11 : PAM_I - 2;
+          cas.position.copy(local(at, 0, 0));
+          cas.position.x += B_DNA.radius + 1.2;
+          cas.position.z -= 3.4;
+          cas.rotation.z = -Math.PI / 2;
+          axis.add(cas);
+        }
+
+        const sh = contactShadow(26, { opacity: 0.4, squash: 0.5 });
+        sh.position.y = -9;
+        root3.add(sh);
+        return root3;
+      }
+
+      const sc = showcase(ctx, {
+        kicker: 'How a nuclease finds one address in three billion',
+        title: 'Two letters, a seed, and a blunt cut',
+        lede: 'Cas9 carries a 20-nucleotide guide and cuts DNA that matches it. Getting from a collision with random DNA to a double-strand break at one chosen site takes four checks, in a fixed order. Scroll through them.',
+        viewer: {
+          camera: [0, 8, 64], target: [0, 0, 0],
+          dof: { aperture: 0.00038, maxblur: 0.004 },
+          minDistance: 12, maxDistance: 160,
+          build(api) {
+            buildStage(api);
+            api.scene.fog = new THREE.FogExp2(0x070a0e, 0.0045);
+          }
+        },
+        steps: [
+          {
+            title: 'It checks for a PAM first',
+            body: 'Unwinding three billion base pairs to test each one would take longer than a cell cycle. Instead the enzyme collides with DNA and looks for a <strong>PAM</strong> — for <em>S. pyogenes</em> Cas9, the three bases 5′-NGG-3′ immediately 3′ of the target. Only where one is present does it invest energy in prying the duplex open. NGG occurs about every 8 bp in random sequence, so it dwells for microseconds at a few hundred million candidate sites rather than three billion.',
+            camera: [2, 2, 60], target: [0, 0, 0],
+            onEnter(api) { if (api && stage !== 0) { stage = 0; buildStage(api); } },
+            pins: () => [
+              { at: anchor(PAM_I + 1, 0, B_DNA.radius + 1.5), label: 'A PAM', detail: "5′-AGG-3′ · one of 5 here", tone: '4' },
+              { at: anchor(11, 0, B_DNA.radius + 5.4), label: 'Cas9', detail: 'bilobed clamp, ~160 kDa', tone: '3' }
+            ]
+          },
+          {
+            title: 'Then it opens an R-loop',
+            body: 'With a PAM engaged, the duplex is pried apart next to it and the guide invades. The guide pairs with the <strong>target strand</strong> while the other strand is displaced as a loop of single-stranded DNA — the <strong>R-loop</strong>. The twenty paired bases are the address; the structured scaffold behind them is the part the protein grips.',
+            camera: [14, 6, 46], target: [8, 0, 0],
+            onEnter(api) { if (api && stage !== 1) { stage = 1; buildStage(api); } },
+            pins: () => [
+              { at: anchor(16, B_DNA.minorOffset / 2, B_DNA.radius * 0.42), label: 'Guide RNA', detail: '20 nt spacer', tone: '2' },
+              { at: anchor(PROTO_FROM + 4, B_DNA.minorOffset, B_DNA.radius * 1.6), label: 'Displaced strand', detail: 'the R-loop', tone: '3' }
+            ]
+          },
+          {
+            title: 'Pairing is checked from the PAM outward',
+            body: 'The check is progressive, and it starts at the PAM end. The ten or so PAM-proximal bases are the <strong>seed</strong>: a mismatch there usually aborts the whole process. Mismatches at the far end are frequently tolerated. That asymmetry is the single most useful fact about off-targets — a site differing from your guide only at the PAM-distal end is a real risk; one differing inside the seed usually is not.',
+            camera: [8, -6, 46], target: [3, 0, 0],
+            onEnter(api) { if (api && stage !== 2) { stage = 2; buildStage(api); } },
+            pins: () => [
+              { at: anchor(22, B_DNA.minorOffset / 2, B_DNA.radius * 0.5), label: 'Seed', detail: '10 PAM-proximal bases', tone: '1' },
+              { at: anchor(9, B_DNA.minorOffset / 2, B_DNA.radius * 0.5), label: 'PAM-distal end', detail: 'mismatches often tolerated', tone: '2' }
+            ]
+          },
+          {
+            title: 'Both nuclease domains fire',
+            body: 'When the R-loop completes, the two nuclease domains cut their respective strands at the same position, leaving a <strong>blunt double-strand break three base pairs upstream of the PAM</strong>. The enzyme then stays bound to the cut ends for minutes — which matters, because it blocks the repair machinery it has just summoned.',
+            camera: [9, 5, 40], target: [6, 0, 0],
+            onEnter(api) { if (api && stage !== 3) { stage = 3; buildStage(api); } },
+            pins: () => [
+              { at: anchor(CUT_I, 0, B_DNA.radius + 1.1), label: 'Blunt break', detail: '3 bp from the PAM', tone: '2' }
+            ]
+          },
+          {
+            title: 'The cell, not you, writes the answer',
+            body: 'Cas9 makes a break and nothing else. Everything after it is the cell\'s own repair: end joining that usually loses or gains a few bases, or — in dividing cells only — homology-directed repair from a template. You are choosing between <strong>distributions</strong> of outcomes, which is what the rest of this chapter is about.',
+            camera: [-1, 6, 58], target: [2, 2, 0],
+            onEnter(api) { if (api && stage !== 4) { stage = 4; buildStage(api); } },
+            pins: () => [
+              { at: anchor(CUT_I, 0, 0), label: 'Repaired, one base short', detail: 'a frameshift, here', tone: '1' }
+            ]
+          }
+        ]
+      });
+      root.append(el('section', { class: 'band', style: 'padding-bottom:0' },
+        el('div', { class: 'wrap' }, sc.root)));
+    }
+
     /* ====================== 1. how Cas9 finds its target ===================== */
     const s1 = el('section', { class: 'band' });
     const w1 = el('div', { class: 'wrap' });
@@ -67,9 +297,7 @@ export default {
     w1.append(el('div', { class: 'prose' },
       el('h2', { text: 'An addressable nuclease' }),
       el('p', { html: 'Cas9 is a bacterial immune protein that carries a short RNA and cuts DNA matching it. In the lab form, that RNA is a <strong>single guide RNA</strong>: a 20-nucleotide <strong>spacer</strong> that specifies the address, fused to a structured scaffold that the protein grips. Change the 20 nucleotides and you have re-aimed the enzyme. That is the whole reason CRISPR displaced zinc fingers and TALENs — the targeting module is now a cheap oligonucleotide rather than a re-engineered protein.' }),
-      el('p', { html: 'Searching 3 billion base pairs by unwinding each one would take far longer than a cell cycle. Cas9 avoids that by checking a two-letter shortcut first. It collides with DNA, tests for a <strong>PAM</strong> — for <em>S. pyogenes</em> Cas9 the three bases 5′-NGG-3′ immediately 3′ of the target — and only where a PAM is present does it invest energy in prying the duplex open. An NGG occurs roughly every 8 bp in random sequence, so the enzyme spends its time on a few hundred million candidate sites instead of three billion, and dwells at most of them for microseconds.' }),
-      el('p', { html: 'Where a PAM is found, the guide invades the duplex and pairs with the target strand, displacing the other strand as an <strong>R-loop</strong>. Pairing is checked progressively, starting from the PAM. The ten or so PAM-proximal bases are the <strong>seed</strong>: a mismatch there usually aborts the whole process, while mismatches at the far end are frequently tolerated. That asymmetry is the single most useful fact about off-targets — an off-target site that differs from your guide only at the PAM-distal end is a real risk, while one that differs in the seed usually is not.' }),
-      el('p', { html: 'When the R-loop completes, both nuclease domains fire and leave a <strong>blunt double-strand break three base pairs upstream of the PAM</strong>. Cas9 then stays bound to the cut ends for minutes — which matters, because it blocks the repair machinery it just summoned.' })));
+      el('p', { html: 'The figure below puts that search under your control. Move the mismatch slider into the seed and the enzyme scans the whole sequence without cutting; move it to the PAM-distal end and it cuts anyway. Then choose what the cell does with the break, and read the consequence for the protein off the translated sequence.' })));
 
     const f1 = fig({
       title: 'Aim a nuclease, then watch the cell repair it',
@@ -121,6 +349,11 @@ export default {
       axis = new THREE.Group();
       axis.rotation.z = -Math.PI / 2;           // lay the helix along the wide axis
       gTarget.add(axis);
+      /* A 60 bp duplex is seventeen times longer than it is wide, so laid out flat it
+         can only ever fill a thin band of the frame. Turning it a little off-axis
+         foreshortens the length, which lets the camera come closer, and gives the
+         figure some depth instead of a strip of beads. */
+      gTarget.rotation.set(0.16, -0.5, -0.30);
       api.scene.add(gTarget);
 
       const seq = st.seq, n = seq.length;
@@ -138,8 +371,8 @@ export default {
         helixR.position.y = shift + cut * RISE + 2.6;      // visible gap at the break
         helixR.rotation.y = THREE.MathUtils.degToRad(cut * B_DNA.twist);  // keep the helical phase
         axis.add(helixL, helixR);
-        const flash = new THREE.Mesh(new THREE.TorusGeometry(B_DNA.radius + 0.7, 0.18, 8, 28),
-          mat(0xff4d5e, { emissive: 0xff4d5e, emissiveIntensity: 1.2 }));
+        const flash = new THREE.Mesh(new THREE.TorusGeometry(B_DNA.radius + 0.9, 0.3, 16, 44),
+          mat(0xff4d5e, { emissive: 0xff4d5e, emissiveIntensity: 1.2, rough: 0.3 }));
         flash.rotation.x = Math.PI / 2;
         flash.position.y = shift + cut * RISE + 1.3;
         axis.add(flash);
@@ -147,8 +380,11 @@ export default {
 
       // PAM markers
       for (const s of findSites(seq)) {
-        const m = new THREE.Mesh(new THREE.SphereGeometry(0.8, 12, 9),
-          mat(s.strand === 1 ? PAL.warn : '#8a6a1f', { emissive: PAL.warn, emissiveIntensity: 0.5 }));
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.95, 22, 16),
+          mat(s.strand === 1 ? PAL.warn : '#8a6a1f', {
+            rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.5,
+            emissive: PAL.warn, emissiveIntensity: 0.5
+          }));
         const y = yOf(s.pam + 1, n) + (cut != null && s.pam > cut ? 2.6 : 0);
         const a = THREE.MathUtils.degToRad((s.pam + 1) * B_DNA.twist + (s.strand === 1 ? 0 : B_DNA.minorOffset));
         m.position.set(Math.cos(a) * (B_DNA.radius + 1.4), y, Math.sin(a) * (B_DNA.radius + 1.4));
@@ -166,25 +402,36 @@ export default {
           const a = THREE.MathUtils.degToRad(i * B_DNA.twist + B_DNA.minorOffset / 2);
           pts.push(new THREE.Vector3(Math.cos(a) * (B_DNA.radius * 0.45), yOf(i, n), Math.sin(a) * (B_DNA.radius * 0.45)));
         }
-        const gr = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, 0.3, 8, false),
-          mat(PAL.accent2, { emissive: PAL.accent2, emissiveIntensity: 0.45 }));
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const grMat = mat(PAL.accent2, {
+          rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.5,
+          emissive: PAL.accent2, emissiveIntensity: 0.4
+        });
+        const gr = new THREE.Mesh(new THREE.TubeGeometry(curve, 90, 0.45, 14, false), grMat);
         axis.add(gr);
+        const grCap = new THREE.SphereGeometry(0.45, 14, 10);
+        [0, 1].forEach(t => {
+          const c = new THREE.Mesh(grCap, grMat);
+          c.position.copy(curve.getPoint(t));
+          axis.add(c);
+        });
       }
 
       // Cas9 body
       cas9 = new THREE.Group();
       const lobe = (r, x, y, c) => {
-        const m = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 14), mat(c, { rough: 0.5, metal: 0.1 }));
+        const m = new THREE.Mesh(new THREE.SphereGeometry(r, 28, 20),
+          mat(c, { rough: 0.32, metal: 0.04, physical: true, clearcoat: 0.5 }));
         m.position.set(x, y, 0); m.scale.set(1, 0.85, 0.9); return m;
       };
-      cas9.add(lobe(2.5, 0, 0, 0x3a4c5c), lobe(1.8, 0.4, 2.4, 0x4f647a), lobe(1.4, -0.6, -2.2, 0x2b3947));
-      const tag = label('Cas9', { color: PAL.ink, size: 1.5 });
-      tag.position.set(0, 4.2, 0);
+      cas9.add(lobe(4.1, 0, 0, 0x47596b), lobe(3.0, 0.6, 3.7, 0x5a7088), lobe(2.4, -0.8, -3.4, 0x35465a));
+      const tag = label('Cas9', { color: PAL.ink, size: 2.6 });
+      tag.position.set(0, 7.6, 0);
       cas9.add(tag);
-      cas9.position.set(B_DNA.radius + 3.2, yOf(st.cas, n), 0);
+      cas9.position.set(B_DNA.radius + 4.4, yOf(st.cas, n), 0);
       axis.add(cas9);
 
-      fitView(api, B_DNA.radius * 3.2, n * RISE + 8);
+      fitObject(api, gTarget, 1.04);
       status();
     }
 
@@ -445,14 +692,14 @@ export default {
     const f4 = fig({
       title: 'A pooled knockout screen, in three dimensions',
       hint: 'orbit · hover a gene · change coverage',
-      legend: [[PAL.accent2, 'essential'], [PAL.accent3, 'resistance'], ['#51606d', 'neutral']],
+      legend: [[PAL.accent2, 'essential'], [PAL.accent3, 'resistance'], ['#3c4a57', 'neutral']],
       note: 'Simulated data (deterministic seed) with ~1800 genes, modelled as a mix of core-essential, resistance and neutral sets. Depth is the number of cells carrying each guide; watch how low coverage buries real hits in sampling noise. Real screens add guide-level variance and multiple guides per gene.'
     });
     w3.append(f4.root);
     let coverage = 300;
     let inst = null, gdata = [];
     const v4 = makeViewer(ctx, f4.stage, {
-      camera: [0, 0, 70], autoRotate: true, autoRotateSpeed: 0.35,
+      camera: [0, 0, 70],
       build(api) {
         buildScreen(api);
         api.hover(() => inst ? [inst] : [], hit => {
@@ -461,16 +708,22 @@ export default {
         });
       }
     });
+    const NEUTRAL_COL = '#3c4a57';
+    let screenGroup = null;
     function buildScreen(api) {
-      if (inst) { api.scene.remove(inst); inst.geometry.dispose(); inst.material.dispose(); }
+      if (screenGroup) { api.scene.remove(screenGroup); disposeTree(screenGroup); }
+      screenGroup = new THREE.Group();
       const r = rng(20231);
       const N = 1800;
       gdata = [];
-      const geo = new THREE.SphereGeometry(0.42, 8, 6);
-      const m = new THREE.MeshStandardMaterial({ roughness: .45, metalness: .05, vertexColors: false });
+      /* a volcano plot read as objects rather than pixels: enough segments that the
+         points nearest the camera still read as spheres under the probe */
+      const geo = new THREE.SphereGeometry(0.44, 12, 9);
+      const m = new THREE.MeshStandardMaterial({ roughness: .4, metalness: .04 });
       inst = new THREE.InstancedMesh(geo, m, N);
       const col = new THREE.Color();
       const noise = Math.sqrt(600 / coverage);
+      const X = lfc => lfc * 7, Y = pv => pv * 1.5 - 18;
       for (let i = 0; i < N; i++) {
         const u = r();
         const cls = u < 0.06 ? 'essential' : u < 0.075 ? 'resistance' : 'neutral';
@@ -479,22 +732,52 @@ export default {
         const p = Math.min(28, Math.abs(lfc) / (0.35 * noise) * 1.6 + Math.abs(gauss(r)) * 0.4);
         const name = `${['AB', 'RP', 'KR', 'ZN', 'MT', 'SL'][i % 6]}${1000 + i}`;
         gdata.push({ name, lfc, p, cls });
-        const mtx = new THREE.Matrix4().setPosition(lfc * 7, p * 1.5 - 18, (r() - 0.5) * 16);
+        const mtx = new THREE.Matrix4().setPosition(X(lfc), Y(p), (r() - 0.5) * 16);
         inst.setMatrixAt(i, mtx);
-        col.set(cls === 'essential' ? PAL.accent2 : cls === 'resistance' ? PAL.accent3 : '#51606d');
+        col.set(cls === 'essential' ? PAL.accent2 : cls === 'resistance' ? PAL.accent3 : NEUTRAL_COL);
         inst.setColorAt(i, col);
       }
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      api.scene.add(inst);
-      const ax = new THREE.Group();
-      ax.add(label('depleted ←  log2 fold change  → enriched', { color: PAL.ink3, size: 3.4 }));
-      ax.children[0].position.set(0, -22, 0);
-      const sig = label('↑ more significant', { color: PAL.ink3, size: 2.4 });
-      sig.position.set(-20, 22, 0);
-      ax.add(sig);
-      api.scene.add(ax);
-      fitView(api, 56, 70);
+      screenGroup.add(inst);
+
+      /* axis furniture: without it this is a cloud, not a measurement */
+      const lineMat = mat(0x2a3744, { flat: true });
+      const rule = (x1, y1, x2, y2, thick = 0.09) => {
+        const a = new THREE.Vector3(x1, y1, 0), b = new THREE.Vector3(x2, y2, 0);
+        const d = new THREE.Vector3().subVectors(b, a);
+        const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(thick, d.length(), 2, 8), lineMat);
+        mesh.position.copy(a).add(b).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize());
+        return mesh;
+      };
+      const yBase = Y(0) - 1.5;
+      screenGroup.add(rule(X(-4.2), yBase, X(4.2), yBase));
+      screenGroup.add(rule(0, yBase, 0, Y(28), 0.06));
+      [-4, -2, 0, 2, 4].forEach(v => {
+        screenGroup.add(rule(X(v), yBase - 0.9, X(v), yBase + 0.9, 0.07));
+        const t = label(v > 0 ? '+' + v : String(v), { color: PAL.ink3, size: 1.7 });
+        t.position.set(X(v), yBase - 3.0, 0);
+        screenGroup.add(t);
+      });
+      [0, 10, 20].forEach(v => {
+        screenGroup.add(rule(X(-4.2) - 0.9, Y(v), X(-4.2) + 0.9, Y(v), 0.07));
+        const t = label(String(v), { color: PAL.ink3, size: 1.7 });
+        t.position.set(X(-4.2) - 2.6, Y(v), 0);
+        screenGroup.add(t);
+      });
+      /* three short sprites rather than one long one: a wide label is framed as a
+         wide object, and one sentence across the axis pushes the camera right back */
+      [['depleted \u2190', -20], ['log2 fold change', 0], ['\u2192 enriched', 20]].forEach(([txt, x]) => {
+        const t2 = label(txt, { color: PAL.ink2, size: 2.2 });
+        t2.position.set(x, yBase - 5.2, 0);
+        screenGroup.add(t2);
+      });
+      const ylab = label('\u2212log10 p', { color: PAL.ink2, size: 2.2 });
+      ylab.position.set(X(-4.2) - 1.0, Y(26), 0);
+      screenGroup.add(ylab);
+      api.scene.add(screenGroup);
+      fitObject(api, screenGroup, 1.03);
     }
     f4.controls.append(slider({
       label: 'Cells per guide', min: 50, max: 1000, step: 50, value: 300,

@@ -605,8 +605,12 @@ export function tubeBetween(a, b, radius, material, radialSegments = 8) {
 export function mat(color, {
   rough = 0.34, metal = 0.05, emissive = 0, emissiveIntensity = 0.35,
   transparent = false, opacity = 1, flat = false,
-  physical = false, clearcoat = 0, sheen = 0, env = 1.15
+  physical = false, clearcoat = 0, sheen = 0, env = 1.15, bulk = false
 } = {}) {
+  // flat is the right choice for a large dark background plate. A lit material with a
+  // near-black albedo still renders mid-grey, because the key light is bright and that
+  // is what a dark grey object actually looks like when you light it; measured, turning
+  // the environment probe off entirely does not change it. Don't chase it with `env`.
   if (flat) return new THREE.MeshBasicMaterial({ color, transparent, opacity });
   // the environment probe now supplies the ambient term, so the old emissive floor
   // (which was there to stop unlit sides going black) would only wash colours out
@@ -615,6 +619,14 @@ export function mat(color, {
     emissive: emissive || color, emissiveIntensity: emissive ? emissiveIntensity : 0.015,
     envMapIntensity: env, transparent, opacity
   };
+  // A figure with hundreds of separate objects is fragment-bound, and the standard
+  // shader samples the environment probe per fragment. Phong costs a fraction of that
+  // and is indistinguishable on small repeated shapes: measured 11 -> 21 fps on a
+  // 160-bar matrix. Use it for crowds, never for a hero object.
+  if (bulk) return new THREE.MeshPhongMaterial({
+    color, emissive: emissive || 0x000000, emissiveIntensity: emissive ? emissiveIntensity : 0,
+    shininess: Math.max(4, (1 - rough) * 90), specular: 0x3a4654, transparent, opacity
+  });
   if (!physical && !clearcoat && !sheen) return new THREE.MeshStandardMaterial(common);
   return new THREE.MeshPhysicalMaterial({
     ...common,

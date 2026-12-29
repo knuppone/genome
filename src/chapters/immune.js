@@ -2,7 +2,18 @@ import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout, canvas2d, quiz,
   PAL, THREE, translate, revComp, rng, AA_CLASS, CLASS_COLOR
 } from '../kit.js';
-import { loadStructure, ribbon, trace, atomSpheres, centerOf, radiusOf } from '../lib/pdb.js';
+import { loadStructure, ribbon, trace, atomSpheres, centerOf, radiusOf, fitObject } from '../lib/pdb.js';
+
+/* Put a structure into a stated orientation. fitView and fitObject both look down
+   +Z, so whether a molecule reads as itself depends entirely on how it happens to
+   be deposited: 1IGT's Y lies diagonally across the frame in file coordinates. Give
+   two structure-space directions and they become screen right and screen up. */
+function orientTo(group, ex0, ey0) {
+  const ex = ex0.clone().normalize();
+  const ey = ey0.clone().addScaledVector(ex, -ey0.dot(ex)).normalize();
+  const ez = new THREE.Vector3().crossVectors(ex, ey);
+  group.setRotationFromMatrix(new THREE.Matrix4().makeBasis(ex, ey, ez).transpose());
+}
 
 /* ---------------------------------------------------------------- *
  * Local helpers: Ig domain and CDR boundaries for PDB 1IGT.
@@ -49,6 +60,19 @@ function mhcDomain(r) {
   return r.resSeq <= 90 ? 'α1' : r.resSeq <= 182 ? 'α2' : 'α3';
 }
 const MHC_COLOR = { 'α1': '#2ee6c2', 'α2': '#ffb02e', 'α3': '#7aa2ff', 'β2m': '#73848f', peptide: '#ff4fa3' };
+
+/* fitObject always ends up on +Z; a structure usually reads better from slightly
+   above and to one side, which also foreshortens a tall molecule into a wide frame. */
+function orbitView(api, elev = 0.34, azim = 0.3) {
+  const t = api.controls.target;
+  const d = api.camera.position.distanceTo(t);
+  api.camera.position.set(
+    t.x + d * Math.cos(elev) * Math.sin(azim),
+    t.y + d * Math.sin(elev),
+    t.z + d * Math.cos(elev) * Math.cos(azim));
+  api.controls.update();
+  api.setHome();
+}
 
 function disposeTree(g) {
   g.traverse(o => {
@@ -284,6 +308,14 @@ export default {
           const lo = 4, hi = 30;
           const maxv = Math.max(...batch.hist);
           const bw3 = (w - pad * 2) / (hi - lo + 1);
+          // a count axis, so the bar heights are readable as numbers
+          c.strokeStyle = '#1e2832'; c.beginPath();
+          c.moveTo(pad, hy + hh); c.lineTo(pad, hy + hh - (hh - 18)); c.stroke();
+          c.fillStyle = PAL.ink3; c.font = "500 10px 'IBM Plex Mono', monospace"; c.textAlign = 'left';
+          c.fillText(String(maxv), pad + 4, hy + hh - (hh - 18) + 9);
+          c.fillText('0', pad + 4, hy + hh - 4);
+          c.save(); c.translate(pad - 4, hy + hh - (hh - 18) / 2); c.rotate(-Math.PI / 2);
+          c.textAlign = 'center'; c.fillText('rearrangements', 0, 0); c.restore();
           for (let k = lo; k <= hi; k++) {
             const v = batch.hist[k] / maxv;
             const bh = v * (hh - 18);
@@ -450,7 +482,7 @@ export default {
     f3.stage.append(el('div', { class: 'overlay' }, igOut));
 
     const igView = makeViewer(ctx, f3.stage, {
-      camera: [0, 0, 240], minDistance: 30, maxDistance: 900,
+      camera: [0, 0, 240], minDistance: 30, maxDistance: 900, dof: { aperture: 0.00030, maxblur: 0.0035 },
       async build(api) {
         await drawIg(api);
         api.hover(() => igGroup ? [igGroup] : [], hit => {
@@ -482,6 +514,7 @@ export default {
       const c0 = centerOf(all);
       igShift = c0.clone().negate();
       const g = new THREE.Group();
+      const inner = new THREE.Group();
       const chainCol = { A: '#7aa2ff', B: '#2ee6c2', C: '#c678ff', D: '#ff4fa3' };
       const colorFn = r => new THREE.Color(
         igColor === 'domain' ? DOM_COLOR[igDomain(r)]
@@ -489,12 +522,14 @@ export default {
             : chainCol[r.chain]);
       igStruct.order.forEach(id => {
         const res = igStruct.chains[id];
-        g.add(igRep === 'cartoon' ? ribbon(res, { colorFn }) : trace(res, { colorFn, radius: 0.55 }));
+        inner.add(igRep === 'cartoon' ? ribbon(res, { colorFn }) : trace(res, { colorFn, radius: 0.8 }));
       });
       if (showCDR) {
         const cdrRes = all.filter(r => cdrOf(r));
-        const geo = new THREE.SphereGeometry(1, 12, 10);
-        const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.3, emissiveIntensity: 0.4 }), cdrRes.length);
+        const geo = new THREE.SphereGeometry(1, 20, 14);
+        const m = new THREE.InstancedMesh(geo, new THREE.MeshPhysicalMaterial({
+          roughness: 0.28, metalness: 0.04, clearcoat: 0.55, clearcoatRoughness: 0.3, envMapIntensity: 1.2
+        }), cdrRes.length);
         const m4 = new THREE.Matrix4(), col = new THREE.Color();
         cdrRes.forEach((r, i) => {
           m4.makeScale(2.1, 2.1, 2.1).setPosition(r.atoms.CA.x, r.atoms.CA.y, r.atoms.CA.z);
@@ -503,13 +538,10 @@ export default {
         });
         m.instanceMatrix.needsUpdate = true;
         if (m.instanceColor) m.instanceColor.needsUpdate = true;
-        g.add(m);
+        inner.add(m);
       }
-      g.position.copy(igShift);
-      api.scene.add(g);
-      igGroup = g;
-      const rad = radiusOf(all, c0);
-      fitView(api, rad * 1.95, rad * 1.95);
+      inner.position.copy(igShift);
+      g.add(inner);
 
       // span between the two antigen-binding sites
       const site = chains => {
@@ -518,7 +550,19 @@ export default {
         rs.forEach(r => p.add(r.atoms.CA));
         return p.divideScalar(rs.length || 1);
       };
-      const span = site(['A', 'B']).distanceTo(site(['C', 'D']));
+      const fabL = site(['A', 'B']), fabR = site(['C', 'D']);
+      const span = fabL.distanceTo(fabR);
+      /* arms across the screen, Fc pointing down: the shape that makes an antibody
+         recognisable is the Y, and the file does not store it that way */
+      const fcRes = all.filter(r => HEAVY[r.chain] && igRegion(r) === 'Fc');
+      const fc = new THREE.Vector3();
+      fcRes.forEach(r => fc.add(r.atoms.CA));
+      fc.divideScalar(fcRes.length || 1);
+      const mid = fabL.clone().add(fabR).multiplyScalar(0.5);
+      orientTo(g, fabR.clone().sub(fabL), mid.clone().sub(fc));
+      api.scene.add(g);
+      igGroup = g;
+      fitObject(api, g, 1.07);
       const nCDR = all.filter(r => cdrOf(r)).length;
       igOut.set(
         `IgG2a · 4 chains · ${all.length} residues modelled\n` +
@@ -573,7 +617,7 @@ export default {
     f4.stage.append(el('div', { class: 'overlay' }, mhcOut));
 
     const mhcView = makeViewer(ctx, f4.stage, {
-      camera: [0, 0, 120], minDistance: 20, maxDistance: 600,
+      camera: [0, 0, 120], minDistance: 20, maxDistance: 600, dof: { aperture: 0.00030, maxblur: 0.0035 },
       async build(api) {
         await drawMhc(api);
         api.hover(() => mhcGroup ? [mhcGroup] : [], hit => {
@@ -609,11 +653,11 @@ export default {
           g.add(ribbon(res, { colorFn }));
         }
       }
+      const outer = new THREE.Group();
       g.position.copy(mhcShift);
-      api.scene.add(g);
-      mhcGroup = g;
-      const rad = radiusOf(shown, c0);
-      fitView(api, rad * 1.6, rad * 1.6);
+      outer.add(g);
+      api.scene.add(outer);
+      mhcGroup = outer;
 
       /* measurements, all from the coordinates */
       const pep = mhcStruct.chains.C;
@@ -641,6 +685,13 @@ export default {
       pep.forEach(r => pepMid.add(r.atoms.CA));
       pepMid.divideScalar(pep.length);
       grooveAxis = pepMid.clone().sub(lower).normalize();
+      /* peptide across the screen, groove axis up: the standard presentation of a
+         class I molecule, with the two helices framing the peptide and α3 below */
+      orientTo(outer,
+        pep[pep.length - 1].atoms.CA.clone().sub(pep[0].atoms.CA),
+        grooveAxis.clone());
+      fitObject(api, outer, 1.0);
+      orbitView(api, 0.52, -0.55);
 
       mhcOut.set(
         `HLA-A*02:01 + ${pep.map(r => r.aa1).join('')}\n` +
@@ -654,10 +705,12 @@ export default {
 
     function grooveView() {
       const api = mhcView.api;
-      if (!api || !grooveAxis) return;
-      const target = pepMid.clone().add(mhcShift);
+      if (!api || !grooveAxis || !mhcGroup) return;
+      mhcGroup.updateMatrixWorld(true);
+      const target = mhcGroup.localToWorld(pepMid.clone().add(mhcShift));
+      const axisW = grooveAxis.clone().applyQuaternion(mhcGroup.quaternion).normalize();
       const d = api.camera.position.distanceTo(api.controls.target);
-      api.camera.position.copy(target).addScaledVector(grooveAxis, d);
+      api.camera.position.copy(target).addScaledVector(axisW, d);
       api.camera.up.set(0, 1, 0);
       api.controls.target.copy(target);
       api.controls.update();
@@ -751,7 +804,11 @@ export default {
         c.fillText((HI - (HI - LO) * k / 4).toFixed(2), pad.l - 6, y);
       }
       c.textAlign = 'center'; c.fillStyle = PAL.ink3;
-      c.fillText('selection round →', pad.l + W / 2, h - 10);
+      for (let i = 0; i < hist.length; i += 5) {
+        const x = pad.l + W * i / (hist.length - 1);
+        c.fillText(String(i + 1), x, pad.t + H + 11);
+      }
+      c.fillText('selection round →', pad.l + W / 2, h - 8);
       c.save(); c.translate(pad.l - 36, pad.t + H / 2); c.rotate(-Math.PI / 2);
       c.fillStyle = PAL.ink2; c.font = "600 11px 'IBM Plex Mono', monospace";
       c.fillText('affinity (fraction matched)', 0, 0); c.restore();
@@ -772,7 +829,12 @@ export default {
       /* right panel: first vs last affinity distribution */
       const bx = splitX + 44, bw = w - pad.r - bx;
       c.fillStyle = PAL.ink3; c.textAlign = 'left'; c.font = "500 10px 'IBM Plex Mono', monospace";
-      c.fillText('distribution: round 1 vs final', bx, pad.t - 4);
+      c.fillText('cells per bin', bx, pad.t - 4);
+      // key, in the two colours the bars actually use
+      c.fillStyle = 'rgba(122,162,255,.55)'; c.fillRect(bx + 86, pad.t - 11, 9, 8);
+      c.fillStyle = PAL.ink3; c.fillText('round 1', bx + 99, pad.t - 4);
+      c.fillStyle = 'rgba(46,230,194,.8)'; c.fillRect(bx + 146, pad.t - 11, 9, 8);
+      c.fillStyle = PAL.ink3; c.fillText('final', bx + 159, pad.t - 4);
       const bins = 13;
       const binsOf = d => {
         const b = new Array(bins).fill(0);

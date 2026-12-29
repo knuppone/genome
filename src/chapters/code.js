@@ -4,6 +4,7 @@ import {
   CODON_TABLE, AA_NAME, AA_CLASS, CLASS_COLOR, HYDRO, BASE_COLOR, revComp, cleanSeq,
   PAL, THREE
 } from '../kit.js';
+import { fitObject } from '../lib/pdb.js';
 
 /* residue volumes (Å³, Zamyatnin) — used as a second chemical distance metric */
 const VOL = {
@@ -16,6 +17,28 @@ const STOP_COLOR = '#e8eef4';
 const CODONS = Object.keys(CODON_TABLE);
 const aaColor = aa => aa === '*' ? STOP_COLOR : (CLASS_COLOR[AA_CLASS[aa]] || PAL.ink3);
 const synonyms = aa => CODONS.filter(c => CODON_TABLE[c] === aa).length;
+
+/* A bevelled cube. A plain BoxGeometry reads as a diagram under the reflective
+   probe — the bevel is what catches a highlight along every edge. */
+function roundedBox(size = 1.5, radius = 0.3, depth = 1.1, bevel = 0.16) {
+  const h = size / 2 - radius;
+  const sh = new THREE.Shape();
+  sh.moveTo(-h - radius, -h);
+  sh.lineTo(-h - radius, h);
+  sh.quadraticCurveTo(-h - radius, h + radius, -h, h + radius);
+  sh.lineTo(h, h + radius);
+  sh.quadraticCurveTo(h + radius, h + radius, h + radius, h);
+  sh.lineTo(h + radius, -h);
+  sh.quadraticCurveTo(h + radius, -h - radius, h, -h - radius);
+  sh.lineTo(-h, -h - radius);
+  sh.quadraticCurveTo(-h - radius, -h - radius, -h - radius, -h);
+  const g = new THREE.ExtrudeGeometry(sh, {
+    depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel,
+    bevelSegments: 3, curveSegments: 4
+  });
+  g.center();
+  return g;
+}
 
 /* local click-picking (kit only ships hover) */
 function onPick(api, ctx, getTargets, cb) {
@@ -87,7 +110,7 @@ export default {
     w1.append(f1.root);
 
     const cubeOut = readout();
-    f1.stage.append(el('div', { class: 'overlay' }, cubeOut));
+    f1.stage.append(el('div', { class: 'overlay', style: 'inset:10px auto auto 10px;width:auto' }, cubeOut));
 
     let collapsed = false, mutateMode = true, selected = null;
     const cells = [];
@@ -98,10 +121,10 @@ export default {
       build(api) {
         cubeApi = api;
         const S = 3.1, G = new THREE.Group();
-        const geo = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+        const geo = roundedBox(1.75, 0.36, 1.45, 0.18);
         ORDER.forEach((b1, i) => ORDER.forEach((b2, j) => ORDER.forEach((b3, k) => {
           const codon = b1 + b2 + b3, aa = CODON_TABLE[codon];
-          const m = new THREE.Mesh(geo, mat(aaColor(aa), { rough: 0.35, metal: 0.1 }));
+          const m = new THREE.Mesh(geo, mat(aaColor(aa), { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.5 }));
           const home = new THREE.Vector3((i - 1.5) * S, -(j - 1.5) * S, (k - 1.5) * S);
           m.position.copy(home);
           m.userData = { codon, aa, home, i, j, k };
@@ -118,7 +141,7 @@ export default {
           const d = label(b, { color: BASE_COLOR[b], size: 1.25 }); d.position.set(E, -E, p); G.add(d);
         });
         const t1 = label('position 1', { color: PAL.ink3, size: 1.0 }); t1.position.set(0, -E - 1.9, F); G.add(t1);
-        const t2 = label('position 2', { color: PAL.ink3, size: 1.0 }); t2.position.set(-E - 1.1, E + 1.2, F); G.add(t2);
+        const t2 = label('position 2', { color: PAL.ink3, size: 1.0 }); t2.position.set(-E - 3.1, 0, F); G.add(t2);
         const t3 = label('position 3 · wobble', { color: PAL.ink3, size: 1.0 }); t3.position.set(E + 2.6, -E - 1.9, 0); G.add(t3);
 
         linksGroup = new THREE.Group();
@@ -135,7 +158,8 @@ export default {
           if (!mutateMode) return;
           select(hit ? hit.object : null);
         });
-        fitView(api, 23, 23);
+        G.position.y = 1.3;
+        fitView(api, 21, 21, 1.02);
         const d = api.camera.position.length();
         api.camera.position.set(0.58, 0.45, 0.75).setLength(d);
         api.controls.update();
@@ -331,12 +355,16 @@ export default {
         const v = lo + (hi - lo) * i / 4;
         c.fillText(v.toFixed(2), pad.l + W * i / 4, pad.t + H + 16);
       }
-      c.fillStyle = PAL.ink2; c.font = "500 12px Inter, sans-serif";
+      // count axis, so the histogram reads as a distribution rather than a shape
+      c.beginPath(); c.moveTo(pad.l, pad.t); c.lineTo(pad.l, pad.t + H); c.stroke();
+      c.textAlign = 'right'; c.fillStyle = PAL.ink3; c.font = "500 11px 'IBM Plex Mono', monospace";
+      [0, 0.5, 1].forEach(f => c.fillText(String(Math.round(maxB * f)), pad.l - 6, pad.t + H - f * H + 4));
+      c.fillStyle = PAL.ink2; c.font = "500 12px Inter, sans-serif"; c.textAlign = 'center';
       c.fillText(metric === 'hydro' ? 'mean hydropathy change per single-base mutation (lower = gentler)'
-        : 'mean residue-volume change per single-base mutation (lower = gentler)', pad.l + W / 2, h - 8);
-      c.save(); c.translate(14, pad.t + H / 2); c.rotate(-Math.PI / 2);
+        : 'mean residue-volume change per single-base mutation (lower = gentler)', pad.l + W / 2, h - 6);
+      c.save(); c.translate(13, pad.t + H / 2); c.rotate(-Math.PI / 2);
       c.textAlign = 'center'; c.fillStyle = PAL.ink3; c.font = "500 11px 'IBM Plex Mono', monospace";
-      c.fillText('random codes', 0, 0); c.restore();
+      c.fillText('random codes per bin', 0, 0); c.restore();
     });
     f2.controls.append(
       segmented({
@@ -372,7 +400,7 @@ export default {
 
     const f3 = fig({
       title: 'Six frames, one sequence',
-      hint: 'orbit · edit the sequence · try a frameshift',
+      hint: 'forward frames above the sequence, reverse below · edit it · try a frameshift',
       legend: [[PAL.accent, 'ATG (start)'], [PAL.accent2, 'stop codon'], ['#7aa2ff', 'open reading frame'], [PAL.warn, 'longest ORF']],
       note: 'The sequence is synthetic — generated deterministically in this page with a planted reading frame — so the ORF structure is clean in a way real genomic DNA never is. Reverse-strand frames are drawn at the coordinate of the forward strand, the convention used by genome browsers. ORFs shorter than the minimum length set in the controls (30 nt by default) are not drawn.'
     });
@@ -521,13 +549,9 @@ export default {
           orfGroup.add(mk);
         });
       });
-      const sl = label('forward frames above the sequence · reverse frames below', { color: PAL.ink3, size: 0.85 });
-      sl.position.set(0, H / 2 + 0.6, 0); orfGroup.add(sl);
       api.scene.add(orfGroup);
-      fitView(api, H + 4, W + 8);
-      api.camera.position.y = -2;
-      api.controls.update();
-      api.setHome();
+      fitNow(api);
+      refit = 2;
     }
 
     function refresh() {
@@ -537,11 +561,21 @@ export default {
     }
 
     refresh();
+    let refit = 2;
+    const fitNow = api => {
+      fitObject(api, orfGroup, 1.09);
+      /* leave the bottom strip clear: the readout overlay is anchored there */
+      api.camera.position.y -= 1.9; api.controls.target.y -= 1.9;
+      api.controls.update(); api.setHome();
+    };                 // the stage has its final aspect only after the first resize
     makeViewer(ctx, f3.stage, {
       build(api) {
         orfApi = api;
         refresh();
         api.hover(() => orfGroup ? orfGroup.children : [], hit => hit.object.userData?.text || null);
+      },
+      tick(api) {
+        if (refit > 0 && orfGroup) { refit--; fitNow(api); }
       }
     });
 

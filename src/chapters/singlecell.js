@@ -2,6 +2,20 @@ import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
   canvas2d, quiz, mat, label, rng, gauss, PAL, THREE
 } from '../kit.js';
+import { fitObject } from '../lib/pdb.js';
+
+/* fitObject frames from +Z; a three-dimensional scatter only reads as three
+   dimensional from an angle, so swing the fitted camera round its target. */
+function orbitView(api, elev = 0.38, azim = 0.62) {
+  const t = api.controls.target;
+  const d = api.camera.position.distanceTo(t);
+  api.camera.position.set(
+    t.x + d * Math.cos(elev) * Math.sin(azim),
+    t.y + d * Math.sin(elev),
+    t.z + d * Math.cos(elev) * Math.cos(azim));
+  api.controls.update();
+  api.setHome();
+}
 
 /* ---------------- simulated experiment ---------------- */
 const NCELL = 520, NGENE = 120, NTYPE = 4;
@@ -221,18 +235,20 @@ export default {
       return new THREE.Color().setHSL(0.52 - 0.52 * t, 0.85, 0.25 + 0.4 * t);
     }
 
+    const _dum = new THREE.Object3D();
     function paintPoints(api) {
-      if (!api || !geom) return;
-      const pos = geom.getAttribute('position'), col = geom.getAttribute('color');
+      if (!api || !pointsObj) return;
       let mx = 0;
       pcaRes.scores.forEach(s => { for (let k = 0; k < 3; k++) mx = Math.max(mx, Math.abs(s[k])); });
       const sc = 9 / (mx || 1);
       pcaRes.scores.forEach((s, i) => {
-        pos.setXYZ(i, s[0] * sc, s[1] * sc, s[2] * sc);
-        const c = cellColor(i);
-        col.setXYZ(i, c.r, c.g, c.b);
+        _dum.position.set(s[0] * sc, s[1] * sc, s[2] * sc);
+        _dum.updateMatrix();
+        pointsObj.setMatrixAt(i, _dum.matrix);
+        pointsObj.setColorAt(i, cellColor(i));
       });
-      pos.needsUpdate = true; col.needsUpdate = true;
+      pointsObj.instanceMatrix.needsUpdate = true;
+      if (pointsObj.instanceColor) pointsObj.instanceColor.needsUpdate = true;
       const varExp = pcaRes.evals.slice(0, 3).reduce((a, b) => a + b, 0) / pcaRes.trace;
       pcOut.set(
         `${NCELL} cells · ${NGENE} genes · ${Math.round(sim.meanDetected)} genes detected per cell on average\n` +
@@ -246,23 +262,29 @@ export default {
     const v1 = makeViewer(ctx, f1.stage, {
       camera: [0, 0, 30], minDistance: 6, maxDistance: 90,
       build(api) {
-        geom = new THREE.BufferGeometry();
-        geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(NCELL * 3), 3));
-        geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(NCELL * 3), 3));
-        pointsObj = new THREE.Points(geom, new THREE.PointsMaterial({ size: 0.42, vertexColors: true, sizeAttenuation: true }));
+        /* lit spheres rather than THREE.Points: a point sprite is a flat square that
+           ignores the lighting entirely, and 520 instances cost nothing */
+        geom = new THREE.SphereGeometry(0.26, 12, 9);
+        pointsObj = new THREE.InstancedMesh(geom, new THREE.MeshPhysicalMaterial({
+          roughness: 0.35, metalness: 0.04, clearcoat: 0.4, clearcoatRoughness: 0.3, envMapIntensity: 1.15
+        }), NCELL);
+        pointsObj.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         api.scene.add(pointsObj);
         const axes = new THREE.Group();
+        const axMat = mat(0x2b3947, { rough: 0.5, metal: 0.05 });
         [['PC1', [11, 0, 0]], ['PC2', [0, 11, 0]], ['PC3', [0, 0, 11]]].forEach(([t, p]) => {
-          const l = label(t, { color: PAL.ink3, size: 1.1 });
-          l.position.set(...p); axes.add(l);
-          const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(...p)]);
-          axes.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x24303c })));
+          const l = label(t, { color: PAL.ink3, size: 1.5 });
+          l.position.set(p[0] * 1.14, p[1] * 1.14, p[2] * 1.14); axes.add(l);
+          const v = new THREE.Vector3(...p);
+          const rod = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, v.length(), 3, 10), axMat);
+          rod.position.copy(v).multiplyScalar(0.5);
+          rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.clone().normalize());
+          axes.add(rod);
         });
         api.scene.add(axes);
         recompute(api, true);
-        fitView(api, 24, 24);
-        api.camera.position.set(14, 10, 18);
-        api.controls.update(); api.setHome();
+        fitObject(api, api.scene, 1.12);
+        orbitView(api, 0.38, 0.62);
       }
     });
 
@@ -298,6 +320,13 @@ export default {
     });
     w2.append(f2.root);
     const lOut = readout();
+    let autoLayout = false;
+    function runLayout() {
+      if (!pcaRes) return;
+      layout2d = neighbourLayout(pcaRes.scores, Math.min(nPC, pcaRes.scores[0].length), 12);
+      lOut.set(`k-NN graph: k = 12 in ${nPC} PCs\nneighbour layouts are stochastic — rerun and the\ncontinents move, while the neighbourhoods do not`);
+      c2.render();
+    }
     f2.stage.append(el('div', { class: 'overlay' }, lOut));
     const c2 = canvas2d(ctx, f2.stage, (c, w, h) => {
       if (!pcaRes) return;
@@ -326,20 +355,22 @@ export default {
       if (layout2d) draw(layout2d, half, `Neighbour-graph layout from ${nPC} PCs (distances do not)`, colFn);
       else {
         c.fillStyle = PAL.ink3; c.font = "500 12px 'IBM Plex Mono', monospace"; c.textAlign = 'center';
-        c.fillText('press “Run neighbour layout”', half + half / 2, h / 2);
+        c.fillText(autoLayout ? 'computing neighbour layout…' : 'press “Run neighbour layout”', half + half / 2, h / 2);
+        // half a figure that says "press a button" is half a figure: run it once by
+        // itself the first time the panel is drawn, and leave the button for reruns
+        if (!autoLayout) {
+          autoLayout = true;
+          setTimeout(() => { runLayout(); }, 60);
+        }
       }
       c.strokeStyle = '#1e2832'; c.beginPath(); c.moveTo(half, 8); c.lineTo(half, h - 8); c.stroke();
     });
     f2.controls.append(
       el('div', { class: 'ctl' }, el('span', { class: 'lab', text: 'Layout' }),
         el('div', { class: 'btn-row' },
-          button('Run neighbour layout', () => {
+          button('Rerun neighbour layout', () => {
             lOut.set('computing layout…');
-            setTimeout(() => {
-              layout2d = neighbourLayout(pcaRes.scores, Math.min(nPC, pcaRes.scores[0].length), 12);
-              lOut.set(`k-NN graph: k = 12 in ${nPC} PCs\nneighbour layouts are stochastic — rerun and the\ncontinents move, while the neighbourhoods do not`);
-              c2.render();
-            }, 30);
+            setTimeout(runLayout, 30);
           }, { primary: true }))),
       slider({
         label: 'PCs used for the graph', min: 2, max: 12, step: 1, value: 5, format: v => v + ' PCs',

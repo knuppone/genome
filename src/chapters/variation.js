@@ -3,6 +3,28 @@ import {
   canvas2d, quiz, mat, label, rng, translate, CODON_TABLE, AA_NAME, AA_CLASS, CLASS_COLOR,
   PAL, THREE
 } from '../kit.js';
+import { fitObject } from '../lib/pdb.js';
+
+/* A bevelled block: a plain box edge reads as a diagram under the studio probe. */
+function bevelBox(w, h, d, r = 0.5) {
+  const hx = Math.max(0.01, w / 2 - r), hy = Math.max(0.01, h / 2 - r);
+  const sh = new THREE.Shape();
+  sh.moveTo(-hx - r, -hy);
+  sh.lineTo(-hx - r, hy);
+  sh.quadraticCurveTo(-hx - r, hy + r, -hx, hy + r);
+  sh.lineTo(hx, hy + r);
+  sh.quadraticCurveTo(hx + r, hy + r, hx + r, hy);
+  sh.lineTo(hx + r, -hy);
+  sh.quadraticCurveTo(hx + r, -hy - r, hx, -hy - r);
+  sh.lineTo(-hx, -hy - r);
+  sh.quadraticCurveTo(-hx - r, -hy - r, -hx - r, -hy);
+  const g = new THREE.ExtrudeGeometry(sh, {
+    depth: d, bevelEnabled: true, bevelThickness: 0.18, bevelSize: 0.18,
+    bevelSegments: 3, curveSegments: 5
+  });
+  g.center();
+  return g;
+}
 
 /* ---------------- a model gene with a real, translatable CDS ---------------- */
 const NON_STOP = Object.keys(CODON_TABLE).filter(c => CODON_TABLE[c] !== '*');
@@ -137,38 +159,45 @@ export default {
 
     const GW = 60;                                   // gene width in world units
     const xOfCds = p => -GW / 2 + (p / 180) * GW;    // CDS coordinate → x
-    let api1 = null;
+    let api1 = null, refit = 0;
+    const fitNow = api => {
+      fitObject(api, api.scene, 1.05);
+      /* the overlay readout is anchored across the bottom of the stage */
+      api.camera.position.y -= 2.4; api.controls.target.y -= 2.4;
+      api.controls.update(); api.setHome();
+    };
 
     makeViewer(ctx, f1.stage, {
       camera: [0, 0, 60], minDistance: 14, maxDistance: 220,
+      tick(api) { if (refit > 0) { refit--; fitNow(api); } },
       build(api) {
         api1 = api;
         gene = new THREE.Group();
         // UTRs + exons + introns
-        const exMat = mat(0x3d8bff, { rough: 0.4 });
-        const utrMat = mat(0x2a4a68, { rough: 0.5 });
-        const intronMat = mat(0x344350, { rough: 0.7 });
+        const exMat = mat(0x3d8bff, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.5 });
+        const utrMat = mat(0x2a4a68, { rough: 0.42, metal: 0.03, physical: true, clearcoat: 0.35 });
+        const intronMat = mat(0x3c4c5c, { rough: 0.6 });
         EXONS.forEach(([a, b], i) => {
           const wdt = (b - a) / 180 * GW;
-          const m = new THREE.Mesh(new THREE.BoxGeometry(wdt, 3.4, 2.4), exMat);
+          const m = new THREE.Mesh(bevelBox(wdt, 4.6, 3.4, 0.6), exMat);
           m.position.set(xOfCds((a + b) / 2), 0, 0);
           gene.add(m);
           const l = label('exon ' + (i + 1), { color: PAL.ink3, size: 1.7 });
           l.position.set(xOfCds((a + b) / 2), -3.6, 0);
           gene.add(l);
           if (i < EXONS.length - 1) {
-            const ln = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.5, 0.5), intronMat);
+            const ln = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 1.6, 5, 14).rotateZ(Math.PI / 2), intronMat);
             ln.position.set(xOfCds(b), 0, 0);
             gene.add(ln);
           }
         });
         [[-GW / 2 - 5, "5′ UTR"], [GW / 2 + 5, "3′ UTR"]].forEach(([x, t]) => {
-          const m = new THREE.Mesh(new THREE.BoxGeometry(8, 2.2, 2.0), utrMat);
+          const m = new THREE.Mesh(bevelBox(8, 3.0, 2.6, 0.5), utrMat);
           m.position.set(x, 0, 0); gene.add(m);
           const l = label(t, { color: PAL.ink3, size: 1.6 });
           l.position.set(x, -3.4, 0); gene.add(l);
         });
-        const prom = new THREE.Mesh(new THREE.ConeGeometry(1.6, 3.4, 4), mat(PAL.accent, { rough: 0.3 }));
+        const prom = new THREE.Mesh(new THREE.ConeGeometry(2.0, 4.0, 24), mat(PAL.accent, { rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.6 }));
         prom.position.set(-GW / 2 - 13, 1.4, 0);
         prom.rotation.z = -Math.PI / 2;
         gene.add(prom);
@@ -177,15 +206,15 @@ export default {
         api.scene.add(gene);
 
         // variant markers
-        const mg = new THREE.SphereGeometry(1.0, 14, 12);
+        const mg = new THREE.SphereGeometry(1.35, 28, 20);
         VARIANTS.forEach((v, i) => {
           const cls = consequence(v).class;
-          const m = new THREE.Mesh(mg, mat(KIND_COLOR[cls], { rough: 0.3 }));
+          const m = new THREE.Mesh(mg, mat(KIND_COLOR[cls], { rough: 0.26, metal: 0.04, physical: true, clearcoat: 0.65 }));
           const x = v.pos < 0 ? -GW / 2 - (v.pos < -1000 ? 17 : 13) : xOfCds(v.pos);
           m.position.set(x, 6.5 + (i % 3) * 2.4, 0);
           m.userData = { i, cls };
           gene.add(m); markers.push(m);
-          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 6.5 + (i % 3) * 2.4, 6), intronMat);
+          const stem = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 6.5 + (i % 3) * 2.4, 4, 12), intronMat);
           stem.position.set(x, (6.5 + (i % 3) * 2.4) / 2, 0);
           gene.add(stem);
         });
@@ -206,7 +235,7 @@ export default {
 
         buildProtein(api);
         show();
-        fitView(api, 36, GW + 46);
+        fitNow(api); refit = 2;
       }
     });
 
@@ -215,14 +244,27 @@ export default {
       g.name = 'prot';
       g.position.y = -12;
       api.scene.add(g);
-      const geo = new THREE.SphereGeometry(0.62, 10, 8);
+      const geo = new THREE.SphereGeometry(0.95, 20, 16);
+      const link = new THREE.CapsuleGeometry(0.34, 1, 4, 12);
+      let prev = null;
       for (let i = 0; i < WT_PROT.length; i++) {
         const m = new THREE.Mesh(geo, mat(0x3a4854, { rough: 0.5 }));
-        m.position.set(-GW / 2 + (i / (WT_PROT.length - 1)) * GW, Math.sin(i * 0.6) * 1.6, Math.cos(i * 0.45) * 1.2);
+        const p = new THREE.Vector3(-GW / 2 + (i / (WT_PROT.length - 1)) * GW, Math.sin(i * 0.6) * 1.8, Math.cos(i * 0.45) * 1.4);
+        m.position.copy(p);
         g.add(m); protBeads.push(m);
+        if (prev) {                                  // a backbone, so the chain is a chain
+          const seg = new THREE.Mesh(link, mat(0x2c3845, { rough: 0.6 }));
+          const d = new THREE.Vector3().subVectors(p, prev);
+          const len = d.length();
+          seg.position.copy(prev).add(p).multiplyScalar(0.5);
+          seg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize());
+          seg.scale.y = len / 1.68;
+          g.add(seg);
+        }
+        prev = p;
       }
-      const l = label('protein product', { color: PAL.ink3, size: 1.8 });
-      l.position.set(0, -4.5, 0); g.add(l);
+      const l = label('protein product', { color: PAL.ink3, size: 1.7 });
+      l.position.set(-GW / 2 - 9, 0, 0); g.add(l);
     }
 
     function show() {
@@ -280,7 +322,7 @@ export default {
     const f2 = fig({
       title: 'One cell dividing, mutations accumulating',
       hint: 'grow the lineage · give one clone an advantage',
-      legend: [['#3d8bff', 'no driver'], [PAL.accent2, 'carries a driver mutation'], [PAL.warn, 'passenger burden — shown by bead size, not colour']],
+      legend: [['#3d8bff', 'no driver'], [PAL.accent2, 'carries a driver mutation'], ['#73848f', 'bead size = passenger mutation burden']],
       note: 'A branching-process simulation (deterministic seed): each division adds Poisson-distributed passenger mutations, and a driver — if enabled — gives its clone a higher division probability. Bead size encodes mutation burden. Illustrative; real clonal dynamics involve many more cells and competition between drivers.'
     });
     w2.append(f2.root);
@@ -290,14 +332,17 @@ export default {
     f2.stage.append(el('div', { class: 'overlay' }, out2));
     let api2 = null, rr = rng(909);
 
+    let refit2 = 0;
     makeViewer(ctx, f2.stage, {
       camera: [0, 0, 70], minDistance: 18, maxDistance: 240, autoRotate: true, autoRotateSpeed: 0.4,
+      dof: { aperture: 0.00035, maxblur: 0.0032 },
       build(api) {
         api2 = api;
         resetTree();
         for (let i = 0; i < 3; i++) grow();      // open mid-lineage, not as a single dot
-        fitView(api, 48, 54);
-      }
+        refit2 = 2;
+      },
+      tick(api) { if (refit2 > 0) { refit2--; fitObject(api, api.scene, 1.04); } }
     });
     function resetTree() {
       cellMeshes.forEach(m => api2.scene.remove(m));
@@ -333,22 +378,28 @@ export default {
       refresh2();
     }
     function poisson(lam, r) { let L = Math.exp(-lam), k = 0, p = 1; do { k++; p *= r(); } while (p > L); return k - 1; }
+    const cellGeo = new THREE.SphereGeometry(1, 24, 18);
+    const branchGeo = new THREE.CapsuleGeometry(0.42, 1, 5, 14);
+    const driverMat = mat(PAL.accent2, { rough: 0.26, metal: 0.04, physical: true, clearcoat: 0.6 });
+    const plainMat = mat(0x3d8bff, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.5 });
+    const branchMat = mat(0x46586a, { rough: 0.5, metal: 0.03, physical: true, clearcoat: 0.25 });
     function drawCells() {
-      const geo = new THREE.SphereGeometry(1, 10, 8);
       cells.forEach(c => {
-        const m = new THREE.Mesh(geo, c.driver ? mat(PAL.accent2, { rough: 0.3 }) : mat(0x3d8bff, { rough: 0.45 }));
+        const m = new THREE.Mesh(cellGeo, c.driver ? driverMat : plainMat);
         m.position.set(c.x, c.y, c.z);
-        m.scale.setScalar(0.8 + Math.min(2.2, c.muts * 0.08));
+        m.scale.setScalar(1.1 + Math.min(2.4, c.muts * 0.09));
         api2.scene.add(m); cellMeshes.push(m);
         if (c.parent) {
           const a = new THREE.Vector3(c.parent.x, c.parent.y, c.parent.z), b = new THREE.Vector3(c.x, c.y, c.z);
           const d = new THREE.Vector3().subVectors(b, a);
-          const ln = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, d.length(), 5), mat(0x2a3744, { rough: 0.8 }));
+          const ln = new THREE.Mesh(branchGeo, branchMat);
           ln.position.copy(a).add(b).multiplyScalar(0.5);
           ln.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize());
+          ln.scale.y = d.length() / 1.84;
           api2.scene.add(ln); edges.push(ln);
         }
       });
+      refit2 = 2;
     }
     function refresh2() {
       const drivers = cells.filter(c => c.driver).length;
@@ -393,21 +444,25 @@ export default {
       { x: -3.0, y: 0.1, t: 'rare, weak — essentially invisible' }
     ];
     const c3 = canvas2d(ctx, f3.stage, (c, w, h) => {
-      const pad = { l: 58, r: 20, t: 20, b: 46 };
+      const pad = { l: 58, r: 26, t: 28, b: 46 };
       const W = w - pad.l - pad.r, H = h - pad.t - pad.b;
       const X = lf => pad.l + ((lf + 5) / 5) * W;                 // log10 frequency, 1e-5 … 1
       const Y = ef => pad.t + H - ((Math.log10(ef) + 1.4) / 2.6) * H;
       // detectable region
       const regions = {
-        gwas: { label: 'Common-variant GWAS (n ≈ 500 000)', path: [[-2.3, 0.02], [0, 0.02], [0, 3], [-2.3, 3]], col: 'rgba(46,230,194,0.14)' },
-        exome: { label: 'Rare-variant burden testing (exomes)', path: [[-5, 0.35], [-2, 0.35], [-2, 3], [-5, 3]], col: 'rgba(122,162,255,0.14)' },
-        family: { label: 'Family-based Mendelian mapping', path: [[-5, 0.9], [-3, 0.9], [-3, 3], [-5, 3]], col: 'rgba(255,79,163,0.14)' }
+        gwas: { label: 'Common-variant GWAS (n ≈ 500 000)', path: [[-2.3, 0.02], [0, 0.02], [0, 3], [-2.3, 3]], col: 'rgba(46,230,194,0.14)', edge: 'rgba(46,230,194,0.5)' },
+        exome: { label: 'Rare-variant burden testing (exomes)', path: [[-5, 0.35], [-2, 0.35], [-2, 3], [-5, 3]], col: 'rgba(122,162,255,0.14)', edge: 'rgba(122,162,255,0.5)' },
+        family: { label: 'Family-based Mendelian mapping', path: [[-5, 0.9], [-3, 0.9], [-3, 3], [-5, 3]], col: 'rgba(255,79,163,0.14)', edge: 'rgba(255,79,163,0.5)' }
       };
       const R = regions[design];
+      c.save();
+      c.beginPath(); c.rect(pad.l, pad.t, W, H); c.clip();     // keep the region inside the axes
       c.fillStyle = R.col;
       c.beginPath();
       R.path.forEach(([lf, ef], i) => { const px = X(lf), py = Y(ef); i ? c.lineTo(px, py) : c.moveTo(px, py); });
       c.closePath(); c.fill();
+      c.strokeStyle = R.edge; c.lineWidth = 1.4; c.stroke();
+      c.restore();
       c.strokeStyle = '#1e2832';
       for (let lf = -5; lf <= 0; lf++) {
         c.beginPath(); c.moveTo(X(lf), pad.t); c.lineTo(X(lf), pad.t + H); c.stroke();

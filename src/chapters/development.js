@@ -2,6 +2,7 @@ import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
   canvas2d, quiz, rng, gauss, mat, label, PAL, THREE
 } from '../kit.js';
+import { fitObject } from '../lib/pdb.js';
 
 /* ---------------------------------------------------------------- helpers */
 const MONO = (px = 11) => `500 ${px}px 'IBM Plex Mono', monospace`;
@@ -97,24 +98,29 @@ export default {
         pts1 = shellPoints(NUC, EA, EB, EB);
         const r = rng(7);
         jitter = pts1.map(() => Math.max(0.3, 1 + 0.10 * gauss(r)));   // ~10% nucleus-to-nucleus
-        inst1 = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8),
-          mat(0xffffff, { rough: 0.45, metal: 0.05 }), NUC);
-        api.scene.add(inst1);
+        inst1 = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 18, 13),
+          new THREE.MeshPhysicalMaterial({
+            roughness: 0.34, metalness: 0.04, clearcoat: 0.5, clearcoatRoughness: 0.3, envMapIntensity: 1.2
+          }), NUC);
+        const embryo = new THREE.Group();
+        api.scene.add(embryo);
+        embryo.add(inst1);
         const core = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24),
           new THREE.MeshStandardMaterial({ color: 0x0a1118, roughness: 1, metalness: 0 }));
         core.scale.set(EA * 0.93, EB * 0.93, EB * 0.93);
-        api.scene.add(core);
+        embryo.add(core);
         ring1 = new THREE.Mesh(new THREE.TorusGeometry(EB, 0.08, 6, 48),
           mat(PAL.ink, { flat: true }));
         ring1.rotation.y = Math.PI / 2;
-        api.scene.add(ring1);
+        embryo.add(ring1);
         const la = label('anterior', { color: PAL.ink3, size: 1.3 }); la.position.set(-EA + 1.6, -EB - 1.5, 0);
         const lp = label('posterior', { color: PAL.ink3, size: 1.3 }); lp.position.set(EA - 1.8, -EB - 1.5, 0);
-        api.scene.add(la, lp);
+        embryo.add(la, lp);
         paint1();
-        fitView(api, EB * 3.4, EA * 2.25, 1.05);
-        api.camera.position.set(0, api.camera.position.z * 0.34, api.camera.position.z * 0.92);
-        api.controls.update(); api.setHome();
+        /* the embryo is a long ellipsoid seen from slightly above: tilt the object
+           rather than the camera, so the fit is solved in the view that is used */
+        embryo.rotation.x = -0.26;
+        fitObject(api, embryo, 1.03);
         api.hover(() => [inst1], hit => {
           if (hit.instanceId == null) return null;
           const u = uOf(pts1[hit.instanceId]);
@@ -123,7 +129,7 @@ export default {
         });
       }
     });
-    f1.stage.append(el('div', { class: 'overlay', style: 'inset:10px auto auto 10px' }, out1));
+    f1.stage.append(el('div', { class: 'overlay', style: 'inset:auto auto 10px 10px' }, out1));
     f1.controls.append(
       slider({
         label: 'Source dose (gene copies)', min: 0.25, max: 4, step: 0.25, value: 1,
@@ -248,9 +254,10 @@ export default {
       curve(P.bcd, bands[0][0], bands[0][1], PAL.ink2, false);
       curve(P.cad, bands[0][0], bands[0][1], '#6b7a88', false);
       c.font = MONO(10); c.fillStyle = PAL.ink2; c.textAlign = 'left';
-      c.fillText('Bicoid', L + 6, bands[0][0] + 12);
-      c.fillStyle = '#6b7a88'; c.textAlign = 'right';
-      c.fillText('Caudal', R - 6, bands[0][0] + 12); c.textAlign = 'left';
+      // both keys on the left: the readout panel is pinned to the top right corner
+      c.fillText('Bicoid', L + 6, bands[0][0] + 24);
+      c.fillStyle = '#6b7a88';
+      c.fillText('Caudal', L + 6, bands[0][0] + 38);
 
       /* gap tier */
       header(1, 'gap genes');
@@ -521,21 +528,29 @@ export default {
         dumLD = new THREE.Object3D();
         const geo = new THREE.CylinderGeometry(0.555, 0.555, 1, 6);
         geo.rotateY(Math.PI / 6);
-        instLD = new THREE.InstancedMesh(geo, mat(0xffffff, { rough: 0.42 }), HN);
+        instLD = new THREE.InstancedMesh(geo, new THREE.MeshPhysicalMaterial({
+          roughness: 0.52, metalness: 0.03, clearcoat: 0.25, clearcoatRoughness: 0.4, envMapIntensity: 0.85
+        }), HN);
         instLD.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        api.scene.add(instLD);
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(HQ + 2, 0.25, HR * 0.866 + 2),
-          mat(0x0c1218, { rough: 1 }));
-        plate.position.y = -0.2;
-        api.scene.add(plate);
+        const sheet = new THREE.Group();
+        api.scene.add(sheet);
+        sheet.add(instLD);
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(HQ + 1.4, 0.3, HR * 0.866 + 1.4),
+          mat(0x0b1016, { rough: 1, env: 0.3 }));
+        plate.position.y = -0.25;
+        sheet.add(plate);
         paintLD();
-        fitView(api, HR * 0.866 * 1.18, HQ * 1.04, 1.0);
-        api.camera.position.set(0, api.camera.position.z * 1.08, api.camera.position.z * 0.34);
-        api.controls.update(); api.setHome();
+        /* tilt the sheet, not the camera: fitObject solves in the view it is given,
+           and the old hand-placed overhead camera ran the lattice off the right edge */
+        sheet.rotation.x = 1.02;
+        fitObject(api, sheet, 1.03);
       },
       tick(api, dt) {
         if (!ldRun) return;
-        for (let s = 0; s < 6; s++) stepLD(0.085);
+        // integrate in real time rather than per frame, so the pattern takes the same
+        // few seconds to resolve on a slow renderer as on a fast one
+        const n = Math.min(48, Math.max(6, Math.round(dt * 320)));
+        for (let s = 0; s < n; s++) stepLD(0.085);
         paintLD();
       }
     });
@@ -563,11 +578,14 @@ export default {
       el('p', { html: 'All of this happens along a family tree of cell divisions, and how tightly fate is tied to that tree varies enormously. In <em>Caenorhabditis elegans</em> it is tied absolutely: John Sulston and colleagues traced every division in the animal by 1983, and the lineage is invariant between individuals — 1090 somatic cells are generated, 131 die on schedule, and the adult hermaphrodite has exactly 959. Know a cell\'s position in the tree and you know what it will become. Vertebrates are not like that. Lineage constrains fate but does not fix it; equivalent cells are specified by signals from their surroundings, which is why a vertebrate embryo can regulate after damage and a worm embryo largely cannot.' }),
       el('p', { html: 'Reconstructing a vertebrate lineage therefore needs a recorder. The modern trick, introduced as <strong>GESTALT</strong> in 2016 by Aaron McKenna and colleagues in the Shendure and Schier labs, is to put an array of CRISPR target sites in the genome and let Cas9 edit them continuously: each edit is inherited by everything downstream, so the pattern of scars in an adult cell encodes its ancestry. Reading the scars out together with the transcriptome ties a cell\'s history to its identity, which is what connects this to <a href="#/singlecell">Single cells</a> and to the editing chemistry in <a href="#/design">Editing and design</a>. It also has a hard failure mode, which the figure below lets you provoke: once every site is edited the recorder stops recording, and a single large deletion can destroy several sites at once, erasing the very information it was meant to write.' })));
 
+    const ALLELE_COL = ['#2ee6c2', '#7aa2ff', '#ffb02e', '#c678ff', '#35c46a', '#3d8bff', '#ff8a3d', '#9fb3c2'];
     const f5 = fig({
       title: 'A lineage tree and what a scar recorder can recover from it',
       hint: 'push the edit rate until the recorder saturates',
       aspect: '16/9',
-      legend: [['#1b2530', 'unedited site'], [PAL.accent, 'one of eight scar alleles'], [PAL.accent2, 'site destroyed by a large deletion']],
+      legend: [['#1b2530', 'unedited site'],
+      ...ALLELE_COL.map((c, i) => [c, i === 0 ? 'the eight scar alleles' : '']),
+      [PAL.accent2, 'site destroyed by a large deletion']],
       note: 'A simulated binary lineage: 6 rounds of division to 64 cells, with a barcode of independent Cas9 target sites. At each division an unedited site is cut with the probability set by the slider and acquires one of eight indel alleles, inherited by all descendants. "Clade recovered" counts internal nodes for which some scar allele is present in every cell of the clade and in no cell outside it, which is the condition for that split to be reconstructible. Recovery fails at both ends: too slow and there are not enough marks, too fast and every site is used up in the first division or two, leaving nearly identical cells. It is also limited by <em>homoplasy</em> — the same allele arising independently in unrelated cells, which happens here because there are only eight alleles, and happens in real experiments because Cas9 repair outcomes are far from uniform. The simulation is deterministic for a given seed, so press <em>New embryo</em> a few times before reading much into one number. Allele dropout and non-uniform cutting are not modelled.'
     });
     w4.append(f5.root);
@@ -575,7 +593,6 @@ export default {
     const DEPTH = 6, LEAVES = 1 << DEPTH;
     let editP = 0.18, nSites = 10, bigDel = false, treeSeed = 11;
     const out5 = readout();
-    const ALLELE_COL = ['#2ee6c2', '#7aa2ff', '#ffb02e', '#c678ff', '#35c46a', '#3d8bff', '#ff8a3d', '#9fb3c2'];
 
     function simulate() {
       const r = rng(treeSeed);
