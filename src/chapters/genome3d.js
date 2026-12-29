@@ -4,6 +4,7 @@ import {
 } from '../kit.js';
 
 const N = 90;                      // monomers; think of each as ~10 kb
+const _d = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 const KB_PER_BEAD = 10;
 /* CTCF sites: index along the chain and motif orientation (+1 points right) */
 const CTCF0 = [
@@ -39,7 +40,7 @@ export default {
       cohesins: [], speed: 1.2, nCohesin: 4, strength: 0.9,
       contacts: new Float32Array(N * N), frames: 0, acc: 0
     };
-    let beads = [], rings = [], ctcfMarks = [];
+    let beads = [], links = [], rings = [], ctcfMarks = [];
     const out1 = readout();
     f1.stage.append(el('div', { class: 'overlay' }, out1));
 
@@ -73,24 +74,31 @@ export default {
 
     makeViewer(ctx, f1.stage, {
       camera: [0, 0, 60], minDistance: 12, maxDistance: 240, autoRotate: true, autoRotateSpeed: 0.3,
+      dof: { aperture: 0.00024, maxblur: 0.003 },
       build(api) {
-        const bg = new THREE.SphereGeometry(0.42, 12, 10);
-        const chromMat = mat(0x7aa2ff, { rough: 0.5 });
+        api.scene.fog = new THREE.FogExp2(0x070a0e, 0.0065);
+        const bg = new THREE.SphereGeometry(0.62, 12, 9);
+        const chromMat = mat(0x7aa2ff, { rough: 0.26, metal: 0.05, physical: true, clearcoat: 0.7 });
+        // bead + rod between consecutive beads, so the chain reads as one
+        // continuous fibre instead of a string of separate balls
+        const rodGeo = new THREE.CylinderGeometry(0.52, 0.52, 1, 10, 1, true);
         for (let i = 0; i < N; i++) {
           const m = new THREE.Mesh(bg, chromMat);
           m.position.copy(sim.pos[i]);
           m.userData.i = i;
           api.scene.add(m); beads.push(m);
+          if (i) { const r = new THREE.Mesh(rodGeo, chromMat); api.scene.add(r); links.push(r); }
         }
-        const ringGeo = new THREE.TorusGeometry(1.15, 0.2, 8, 20);
+        const ringGeo = new THREE.TorusGeometry(1.7, 0.36, 14, 40);
         for (let k = 0; k < 8; k++) {
-          const m = new THREE.Mesh(ringGeo, mat(0xffb02e, { rough: 0.35 }));
+          const m = new THREE.Mesh(ringGeo, mat(0xffb02e, { rough: 0.2, metal: 0.06, physical: true, clearcoat: 0.85 }));
           m.visible = false;
           api.scene.add(m); rings.push(m);
         }
-        const coneGeo = new THREE.ConeGeometry(0.55, 1.5, 10);
+        const coneGeo = new THREE.ConeGeometry(0.78, 2.1, 22);
         sim.ctcf.forEach((c, k) => {
-          const m = new THREE.Mesh(coneGeo, mat(c.dir > 0 ? PAL.accent : PAL.accent2, { rough: 0.3 }));
+          const m = new THREE.Mesh(coneGeo, mat(c.dir > 0 ? PAL.accent : PAL.accent2,
+            { rough: 0.18, metal: 0.06, physical: true, clearcoat: 0.85 }));
           m.userData.k = k;
           api.scene.add(m); ctcfMarks.push(m);
         });
@@ -102,11 +110,19 @@ export default {
           }
           return `bead ${d.i + 1} ≈ ${(d.i * KB_PER_BEAD / 1000).toFixed(2)} Mb`;
         });
-        fitView(api, 22, 30);
+        fitView(api, 22, 34, 1.02);
       },
       tick(api, dt) {
         step(dt);
         beads.forEach((b, i) => b.position.copy(sim.pos[i]));
+        for (let i = 0; i < links.length; i++) {
+          const a = sim.pos[i], b = sim.pos[i + 1];
+          _d.subVectors(b, a);
+          const len = Math.max(0.001, _d.length());
+          links[i].position.copy(a).add(b).multiplyScalar(0.5);
+          links[i].quaternion.setFromUnitVectors(_up, _d.divideScalar(len));
+          links[i].scale.set(1, len, 1);
+        }
         // cohesin rings
         rings.forEach((m, k) => {
           const c = sim.cohesins[k];
@@ -119,7 +135,7 @@ export default {
         sim.ctcf.forEach((c, k) => {
           const m = ctcfMarks[k];
           m.visible = c.on;
-          m.position.copy(sim.pos[c.i]).add(new THREE.Vector3(0, 1.4, 0));
+          m.position.copy(sim.pos[c.i]).add(new THREE.Vector3(0, 1.9, 0));
           m.rotation.z = c.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
           m.material.color.setHex(c.dir > 0 ? 0x2ee6c2 : 0xff4fa3);
         });
@@ -177,11 +193,14 @@ export default {
         sim.vel[i].addScaledVector(f[i], dt * 9).multiplyScalar(0.82);
         sim.pos[i].addScaledVector(sim.vel[i], dt * 9);
       }
-      // --- accumulate contacts ---
+      // --- accumulate contacts (every other step: the map only needs the ratio,
+      //     and the O(N^2) scan is the most expensive thing in this figure) ---
+      sim.tick = (sim.tick || 0) + 1;
+      if (sim.tick % 2) return;
       let tot = sim.totalContacts || 0;
       for (let i = 0; i < N; i++) {
         for (let j = i + 1; j < N; j++) {
-          if (sim.pos[i].distanceToSquared(sim.pos[j]) < 4.0) { sim.contacts[i * N + j] += 1; tot++; }
+          if (sim.pos[i].distanceToSquared(sim.pos[j]) < 4.0) { sim.contacts[i * N + j] += 2; tot += 2; }
         }
       }
       sim.totalContacts = tot;
@@ -207,11 +226,13 @@ export default {
       note: 'Left: raw contact counts between every pair of beads, log-scaled, in the way a Hi-C matrix is usually plotted — real maps are normalised first, this one is not. Right: contact probability against genomic separation, the P(s) curve — in real data it falls roughly as s⁻¹ to s⁻¹·⁵ over the megabase range, a signature of loop extrusion rather than of an equilibrium polymer.'
     });
     w1.append(f2.root);
+    const MONO = "500 11px 'IBM Plex Mono', monospace";
     const map = canvas2d(ctx, f2.stage, (c, w, h) => {
-      const gap = 24;
-      const size = Math.min(h - 54, (w - gap * 3) * 0.52);
-      const x0 = gap, y0 = 22;
-      // matrix
+      /* two panels filling the frame: the matrix square on the left with a
+         colour ramp under it, the P(s) curve on the right with a log grid */
+      const gap = 30, left = 34, top = 24, bot = 68;
+      const size = Math.min(h - top - bot, (w - left - gap * 2) * 0.54);
+      const x0 = left, y0 = top;
       let max = 1;
       for (let i = 0; i < N * N; i++) if (sim.contacts[i] > max) max = sim.contacts[i];
       const cell = size / N;
@@ -223,23 +244,36 @@ export default {
         c.fillRect(x0 + j * cell, y0 + i * cell, cell + 0.5, cell + 0.5);
         c.fillRect(x0 + i * cell, y0 + j * cell, cell + 0.5, cell + 0.5);
       }
-      c.strokeStyle = '#2a3744'; c.strokeRect(x0, y0, size, size);
-      // CTCF ticks
+      c.strokeStyle = '#2a3744'; c.lineWidth = 1; c.strokeRect(x0, y0, size, size);
+      // CTCF positions: an arrowhead on each axis, pointing the way the motif does
       sim.ctcf.forEach(s => {
         if (!s.on) return;
-        c.fillStyle = s.dir > 0 ? PAL.accent : PAL.accent2;
-        c.fillRect(x0 + s.i * cell - 1, y0 + size + 2, 3, 6);
-        c.fillRect(x0 - 8, y0 + s.i * cell - 1, 6, 3);
+        const col = s.dir > 0 ? PAL.accent : PAL.accent2;
+        const px2 = x0 + s.i * cell, py2 = y0 + s.i * cell;
+        c.strokeStyle = col + '33'; c.lineWidth = 1;
+        c.beginPath(); c.moveTo(px2, y0); c.lineTo(px2, y0 + size);
+        c.moveTo(x0, py2); c.lineTo(x0 + size, py2); c.stroke();
+        c.fillStyle = col;
+        c.beginPath();
+        c.moveTo(px2, y0 + size + 3); c.lineTo(px2 + s.dir * 7, y0 + size + 7);
+        c.lineTo(px2, y0 + size + 11); c.fill();
+        c.beginPath();
+        c.moveTo(x0 - 3, py2); c.lineTo(x0 - 7, py2 + s.dir * 7); c.lineTo(x0 - 11, py2); c.fill();
       });
-      c.fillStyle = PAL.ink3; c.font = "500 11px 'IBM Plex Mono', monospace"; c.textAlign = 'left';
-      c.fillText('contact frequency (log)', x0, 14);
-      c.fillText('0', x0, y0 + size + 20);
+      c.fillStyle = PAL.ink3; c.font = MONO; c.textAlign = 'left';
+      c.fillText('contact frequency, log scale, raw counts', x0, 15);
+      c.fillText('0', x0, y0 + size + 24);
       c.textAlign = 'right';
-      c.fillText((N * KB_PER_BEAD / 1000).toFixed(1) + ' Mb', x0 + size, y0 + size + 20);
+      c.fillText((N * KB_PER_BEAD / 1000).toFixed(1) + ' Mb', x0 + size, y0 + size + 24);
+      // colour ramp
+      const rw = Math.min(160, size * 0.55), rx = x0 + size / 2 - rw / 2, ry = y0 + size + 30;
+      for (let i = 0; i < rw; i++) { c.fillStyle = heat(i / (rw - 1)); c.fillRect(rx + i, ry, 1.5, 7); }
+      c.strokeStyle = '#2a3744'; c.strokeRect(rx, ry, rw, 7);
+      c.fillStyle = '#5a6b78'; c.textAlign = 'center';
+      c.fillText('rare — frequent', rx + rw / 2, ry + 19);
 
-      // P(s)
-      const px = x0 + size + gap, pw = w - px - gap, ph = size;
-      c.strokeStyle = '#1e2832'; c.strokeRect(px, y0, pw, ph);
+      // ---- P(s) ----
+      const px = x0 + size + gap + 26, pw = w - px - gap, ph = size;
       const sums = new Float64Array(N), cnts = new Float64Array(N);
       for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) { sums[j - i] += sim.contacts[i * N + j]; cnts[j - i]++; }
       const ps = [];
@@ -247,21 +281,36 @@ export default {
       const maxP = Math.max(1e-9, ...ps.map(p => p[1]));
       const LX = s => px + (Math.log10(s) / Math.log10(N)) * pw;
       const LY = v => y0 + ph - (v <= 0 ? 0 : Math.max(0, (Math.log10(v / maxP) + 3) / 3) * ph);
-      c.strokeStyle = PAL.accent; c.lineWidth = 2; c.beginPath();
-      ps.forEach(([s, v], k) => { const X = LX(s), Y = LY(v); k ? c.lineTo(X, Y) : c.moveTo(X, Y); });
-      c.stroke();
-      // reference slope s^-1
-      c.strokeStyle = '#3a4854'; c.lineWidth = 1; c.setLineDash([4, 4]);
+      // log grid: three decades down, one decade per 1/3 of the height
+      c.strokeStyle = '#18212a'; c.lineWidth = 1;
+      c.fillStyle = '#5a6b78'; c.font = MONO; c.textAlign = 'right';
+      for (let d = 0; d <= 3; d++) {
+        const Y = y0 + (d / 3) * ph;
+        c.beginPath(); c.moveTo(px, Y); c.lineTo(px + pw, Y); c.stroke();
+        c.fillText(d === 0 ? '1' : '10⁻' + d, px - 7, Y + 4);
+      }
+      c.textAlign = 'center';
+      [[1, '10 kb'], [10, '100 kb'], [N - 1, '0.9 Mb']].forEach(([s, lab]) => {
+        const X = LX(s);
+        c.strokeStyle = '#18212a';
+        c.beginPath(); c.moveTo(X, y0); c.lineTo(X, y0 + ph); c.stroke();
+        c.fillStyle = '#5a6b78'; c.fillText(lab, Math.min(px + pw - 20, Math.max(px + 20, X)), y0 + ph + 18);
+      });
+      c.strokeStyle = '#2a3744'; c.strokeRect(px, y0, pw, ph);
+      // reference slope s^-1, drawn first so the data sits on top of it
+      c.strokeStyle = '#46586a'; c.lineWidth = 1; c.setLineDash([4, 4]);
       c.beginPath();
       for (let s = 1; s < N; s++) { const v = maxP / s; const X = LX(s), Y = LY(v); s === 1 ? c.moveTo(X, Y) : c.lineTo(X, Y); }
       c.stroke(); c.setLineDash([]);
-      c.fillStyle = PAL.ink3; c.textAlign = 'left'; c.font = "500 11px 'IBM Plex Mono', monospace";
-      c.fillText('P(s) — contact probability vs separation', px, 14);
+      c.strokeStyle = PAL.accent; c.lineWidth = 2.4; c.lineJoin = 'round'; c.beginPath();
+      ps.forEach(([s, v], k) => { const X = LX(s), Y = LY(v); k ? c.lineTo(X, Y) : c.moveTo(X, Y); });
+      c.stroke();
+      c.fillStyle = PAL.ink3; c.textAlign = 'left'; c.font = MONO;
+      c.fillText('P(s) — contact probability vs separation', px - 26, 15);
       c.fillStyle = '#5a6b78';
-      c.fillText('dashed: s⁻¹', px + 8, y0 + ph - 10);
+      c.fillText('dashed: s⁻¹', px + 10, y0 + ph - 12);
       c.textAlign = 'center';
-      c.fillText('10 kb', LX(1) + 20, y0 + ph + 16);
-      c.fillText('0.9 Mb', LX(N - 1) - 16, y0 + ph + 16);
+      c.fillText('genomic separation', px + pw / 2, y0 + ph + 34);
     });
     function heat(t) {
       // dark → teal → white, the usual log contact-map ramp in this palette
@@ -301,40 +350,81 @@ export default {
     w2.append(f3.root);
     let colorMode = 'territory';
     const CHR_COL = [0x2ee6c2, 0xff4fa3, 0xffb02e, 0x7aa2ff];
-    let chrBeads = [];
+    const A_COL = 0x2ee6c2, B_COL = 0xff4fa3;
+    let chrTubes = [];                 // {mesh, terr, ab} — two colour attributes each
+    let envTex = null;
     makeViewer(ctx, f3.stage, {
       camera: [0, 0, 70], autoRotate: true, autoRotateSpeed: 0.5, minDistance: 20, maxDistance: 200,
+      dof: { aperture: 0.00030, maxblur: 0.0034 },
       build(api) {
+        api.scene.fog = new THREE.FogExp2(0x070a0e, 0.009);
         const r = rng(77);
-        const g = new THREE.SphereGeometry(0.5, 10, 8);
+        const RAD = 0.62, TUB = 10;
         for (let ch = 0; ch < 4; ch++) {
           // each territory starts from its own corner and stays near it
-          const home = new THREE.Vector3(Math.cos(ch * 1.57) * 7, Math.sin(ch * 1.57) * 7, (ch % 2 ? 1 : -1) * 4);
+          const home = new THREE.Vector3(Math.cos(ch * 1.57) * 9.2, Math.sin(ch * 1.57) * 9.2, (ch % 2 ? 1 : -1) * 5);
           let p = home.clone();
+          const pts = [];
           for (let i = 0; i < 90; i++) {
-            p = p.clone().add(new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(2.2));
-            p.lerp(home, 0.07);                                  // territory confinement
+            p = p.clone().add(new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(2.9));
+            p.lerp(home, 0.055);                                  // territory confinement
             if (p.length() > 16) p.setLength(16);                // nuclear envelope
-            // B compartment sits against the lamina, A in the interior
-            const isA = p.length() < 11.5;
-            const m = new THREE.Mesh(g, mat(CHR_COL[ch], { rough: 0.45 }));
-            m.position.copy(p);
-            m.userData = { ch, isA };
-            api.scene.add(m); chrBeads.push(m);
+            pts.push(p.clone());
           }
+          const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+          const segs = 90 * 5;
+          const geo = new THREE.TubeGeometry(curve, segs, RAD, TUB, false);
+          // one colour per ring of the tube, so the A/B switch can recolour the
+          // chain along its length without rebuilding the geometry
+          const ringN = TUB + 1, n = (segs + 1) * ringN;
+          const terr = new Float32Array(n * 3), ab = new Float32Array(n * 3);
+          const cT = new THREE.Color(CHR_COL[ch]), cA = new THREE.Color(A_COL), cB = new THREE.Color(B_COL);
+          for (let i = 0; i <= segs; i++) {
+            // B compartment sits against the lamina, A in the interior
+            const isA = curve.getPoint(i / segs).length() < 11.5;
+            const c = isA ? cA : cB;
+            for (let j = 0; j < ringN; j++) {
+              const k = (i * ringN + j) * 3;
+              terr[k] = cT.r; terr[k + 1] = cT.g; terr[k + 2] = cT.b;
+              ab[k] = c.r; ab[k + 1] = c.g; ab[k + 2] = c.b;
+            }
+          }
+          const m = mat(0xffffff, { rough: 0.26, metal: 0.05, physical: true, clearcoat: 0.7 });
+          m.vertexColors = true;
+          const mesh = new THREE.Mesh(geo, m);
+          api.scene.add(mesh);
+          // round the two open ends of the tube
+          [0, 1].forEach(u => {
+            const cap = new THREE.Mesh(new THREE.SphereGeometry(RAD, 12, 9), mat(CHR_COL[ch], { rough: 0.26, metal: 0.05, physical: true, clearcoat: 0.7 }));
+            cap.position.copy(curve.getPointAt(u));
+            api.scene.add(cap);
+            chrTubes.push({ cap, ch });
+          });
+          chrTubes.push({ mesh, geo, terr: new THREE.BufferAttribute(terr, 3), ab: new THREE.BufferAttribute(ab, 3), ch });
         }
-        const env = new THREE.Mesh(new THREE.SphereGeometry(17, 28, 20),
-          mat(0x7aa2ff, { transparent: true, opacity: 0.05, rough: 1 }));
-        env.material.side = THREE.BackSide;
+        // the envelope: a perforated grey shell seen from the inside, which is
+        // what gives the territories something to sit against
+        envTex = poreTexture();
+        const env = new THREE.Mesh(new THREE.SphereGeometry(17.5, 72, 48),
+          new THREE.MeshPhysicalMaterial({
+            color: 0x55606c, map: envTex, roughness: 0.62, metalness: 0.04,
+            clearcoat: 0.25, clearcoatRoughness: 0.6, envMapIntensity: 0.55,
+            transparent: true, opacity: 0.55, depthWrite: false, side: THREE.BackSide
+          }));
         api.scene.add(env);
         repaint();
-        fitView(api, 38, 38);
+        fitView(api, 35, 35, 1.02);
       }
     });
+    ctx.onCleanup(() => envTex?.dispose());
     function repaint() {
-      chrBeads.forEach(m => {
-        if (colorMode === 'territory') m.material.color.setHex(CHR_COL[m.userData.ch]);
-        else m.material.color.setHex(m.userData.isA ? 0x2ee6c2 : 0xff4fa3);
+      chrTubes.forEach(t => {
+        if (t.mesh) {
+          t.geo.setAttribute('color', colorMode === 'territory' ? t.terr : t.ab);
+          t.geo.attributes.color.needsUpdate = true;
+        } else if (t.cap) {
+          t.cap.material.color.setHex(colorMode === 'territory' ? CHR_COL[t.ch] : A_COL);
+        }
       });
     }
     f3.controls.append(segmented({
@@ -369,6 +459,24 @@ export default {
     root.append(s1, s2, s3);
   }
 };
+
+/* the nuclear envelope, as a texture: at this scale drawn pores read the same
+   as modelled ones and cost nothing */
+function poreTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 1024; cv.height = 512;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#9aa5b1'; c.fillRect(0, 0, 1024, 512);
+  const r = rng(515);
+  c.fillStyle = '#20262e';
+  for (let i = 0; i < 620; i++) {
+    const x = r() * 1024, y = r() * 512, rad = 3.6 + r() * 2.0;
+    c.beginPath(); c.arc(x, y, rad, 0, Math.PI * 2); c.fill();
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 
 function card(stat, title, body) {
   return el('article', { class: 'card' },

@@ -317,6 +317,8 @@ export function makeViewer(ctx, mount, opts = {}) {
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
     mount.append(renderer.domElement);
+    // a handle for the verification harness to read renderer.info from; costs nothing
+    renderer.domElement.__three = renderer;
     mount.classList.add('lit');
     scene = new THREE.Scene();
     if (opts.backdrop !== false) {
@@ -427,7 +429,11 @@ export function makeViewer(ctx, mount, opts = {}) {
       const b = (opts.bloom && opts.bloom !== true) ? opts.bloom : {};
       c.addPass(new FX.UnrealBloomPass(
         new THREE.Vector2(r.width || 800, r.height || 500),
-        b.strength ?? 0.28, b.radius ?? 0.6, b.threshold ?? 1.15));
+        // Low and high-threshold on purpose. The pass runs on the linear HDR buffer,
+        // and the clearcoat materials the figures now use throw specular highlights
+        // well above 1.0, so a threshold near 1.1 catches ordinary lit surfaces and
+        // washes saturated accent colours out. Only genuine emissives should bloom.
+        b.strength ?? 0.14, b.radius ?? 0.55, b.threshold ?? 1.85));
     }
     if (opts.dof) {
       const d = opts.dof === true ? {} : opts.dof;
@@ -786,7 +792,19 @@ export function showcase(ctx, { kicker, title, lede, viewer = {}, steps = [] } =
       const x = (v3.x * 0.5 + 0.5) * r.width;
       const y = (-v3.y * 0.5 + 0.5) * r.height;
       const behind = v3.z > 1;
-      return { p, x, y, behind, side: p.spec.side || (x > r.width * 0.5 ? 'right' : 'left') };
+      const w = p.node.offsetWidth || 150;
+      // The near edge gives the shortest leader, but a card is pinned flush to that
+      // edge: an anchor out in the outer band would end up underneath the card that
+      // names it. Cross to the far edge whenever that would happen, and if the card
+      // is wide enough to reach the anchor from either side, take the roomier one.
+      let side = p.spec.side;
+      if (!side) {
+        const near = x > r.width * 0.5 ? 'right' : 'left';
+        const covers = sd => sd === 'left' ? x < w + 26 : x > r.width - w - 26;
+        const far = near === 'left' ? 'right' : 'left';
+        side = !covers(near) ? near : (!covers(far) ? far : (x > r.width * 0.5 ? 'left' : 'right'));
+      }
+      return { p, x, y, behind, w, side };
     });
     for (const side of ['left', 'right']) {
       const col = rows.filter(q => q.side === side).sort((a, b) => a.y - b.y);
@@ -801,7 +819,7 @@ export function showcase(ctx, { kicker, title, lede, viewer = {}, steps = [] } =
     }
     rows.forEach(q => {
       const { p } = q;
-      const w = p.node.offsetWidth || 150;
+      const w = q.w;
       const h = p.node.offsetHeight || 44;
       const px = q.side === 'left' ? 14 : r.width - w - 14;
       p.node.style.transform = `translate(${px}px, ${q.ty}px)`;

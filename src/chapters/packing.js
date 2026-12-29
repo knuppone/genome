@@ -78,13 +78,13 @@ function territoryWalk(THREE, site, rnd, steps) {
    and cost nothing. */
 function envelopeTexture() {
   const cv = document.createElement('canvas');
-  cv.width = 1024; cv.height = 512;
+  cv.width = 640; cv.height = 320;
   const c = cv.getContext('2d');
-  c.fillStyle = '#aeb8c2'; c.fillRect(0, 0, 1024, 512);
-  c.fillStyle = '#1b2028';
+  c.fillStyle = '#8a95a1'; c.fillRect(0, 0, 640, 320);
+  c.fillStyle = '#141a21';
   for (let i = 0; i < 520; i++) {
-    const x = Math.random() * 1024, y = Math.random() * 512;
-    const r = 3.4 + Math.random() * 1.6;
+    const x = Math.random() * 640, y = Math.random() * 320;
+    const r = 2.2 + Math.random() * 1.1;
     c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
   }
   const t = new THREE.CanvasTexture(cv);
@@ -108,6 +108,39 @@ function superhelix(THREE, turns, R = 4.3, pitch = 2.5, steps = 26) {
   return pts;
 }
 
+/* A rounded disc, built as a lathe so the rim is a true bevel instead of the hard
+   edge of a cylinder. This is the shape of the histone core particle, and of the
+   beads in the crowd levels. */
+function discGeometry(THREE, r = 2.9, h = 2.4, bevel = 0.95, seg = 44) {
+  const pts = [];
+  const n = 7;
+  pts.push(new THREE.Vector2(0.0001, -h));
+  for (let i = 0; i <= n; i++) {                 // bottom rim
+    const a = (i / n) * Math.PI / 2;
+    pts.push(new THREE.Vector2(r - bevel + Math.sin(a) * bevel, -h + bevel - Math.cos(a) * bevel));
+  }
+  for (let i = 0; i <= n; i++) {                 // top rim
+    const a = (i / n) * Math.PI / 2;
+    pts.push(new THREE.Vector2(r - bevel + Math.cos(a) * bevel, h - bevel + Math.sin(a) * bevel));
+  }
+  pts.push(new THREE.Vector2(0.0001, h));
+  return new THREE.LatheGeometry(pts, seg);
+}
+
+/* A tube with its ends closed off. An open tube end is the single clearest sign
+   of an untouched primitive, and every DNA path in this chapter has two of them. */
+function cappedTube(THREE, curve, radius, material, { tubular = 160, radial = 14, group = null } = {}) {
+  const g = group || new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, tubular, radius, radial, false), material));
+  const cap = new THREE.SphereGeometry(radius, Math.max(10, radial), Math.max(8, radial - 4));
+  [0, 1].forEach(t => {
+    const m = new THREE.Mesh(cap, material);
+    m.position.copy(curve.getPoint(t));
+    g.add(m);
+  });
+  return g;
+}
+
 /* a nucleosome: histone octamer + wrapped DNA + optional tails, H1, unwrapping */
 function buildNucleosome(THREE, { unwrap = 0, tails = true, h1 = false, detail = 'high' } = {}) {
   const g = new THREE.Group();
@@ -119,51 +152,63 @@ function buildNucleosome(THREE, { unwrap = 0, tails = true, h1 = false, detail =
      length stays constant: 147 bp of core DNA + 2 × 25 bp of linker. */
   const arcPerTurn = Math.sqrt((2 * Math.PI * R) ** 2 + pitch ** 2);
   const freed = (1.65 - turns) * arcPerTurn;
-  /* drawn linker is capped so an unwrapping nucleosome stays in frame */
-  const linker = Math.min(13, 25 * BP_NM + freed / 2);
+  /* drawn linker is kept short so the particle, not the free DNA, fills the frame */
+  const linker = Math.min(9, 18 * BP_NM + freed / 2);
 
   const tangentAt = (a, b) => new THREE.Vector3().subVectors(a, b).normalize();
   const head = pts[0].clone().add(tangentAt(pts[0], pts[1]).multiplyScalar(linker));
   const tail = pts[pts.length - 1].clone().add(tangentAt(pts[pts.length - 1], pts[pts.length - 2]).multiplyScalar(linker));
   const path = [head, ...pts, tail];
 
-  const dnaMat = mat(DNA_C, { rough: 0.3, metal: 0.2 });
+  const hi = detail === 'high';
+  /* The duplex is drawn fat and glossy: a thin matte tube reads as a diagram line,
+     and the real thing is 2 nm of wet polymer. */
+  const dnaMat = mat(DNA_C, { rough: 0.24, metal: 0.03, physical: true, clearcoat: 0.7 });
   const curve = new THREE.CatmullRomCurve3(path);
-  const dna = new THREE.Mesh(
-    new THREE.TubeGeometry(curve, detail === 'high' ? 160 : 48, 1.0, detail === 'high' ? 12 : 6, false),
-    dnaMat);
-  dna.userData.role = 'dna';
+  const dna = cappedTube(THREE, curve, 1.25, dnaMat, { tubular: hi ? 150 : 48, radial: hi ? 14 : 8 });
+  dna.traverse(o => { o.userData.role = 'dna'; });
   g.add(dna);
 
+  /* The core particle itself: a bevelled disc, with the eight subunits moulded onto
+     its faces and rim rather than floating as separate balls. */
+  const core = new THREE.Mesh(discGeometry(THREE, 2.0, 1.55, 0.7, hi ? 44 : 18),
+    mat(0x2f3a49, { rough: 0.26, metal: 0.04, physical: true, clearcoat: 0.9 }));
+  core.userData = { role: 'core' };
+  g.add(core);
+
   /* octamer: (H3–H4)2 tetramer in the middle, two H2A–H2B dimers above and below */
-  const sph = new THREE.SphereGeometry(1, detail === 'high' ? 20 : 8, detail === 'high' ? 16 : 6);
+  const sph = new THREE.SphereGeometry(1, hi ? 22 : 8, hi ? 16 : 6);
   const octamer = [
     ['H3', 1.3, 0.9, 0], ['H3', -1.3, -0.9, 0], ['H4', 0.2, 0.9, 1.6], ['H4', -0.2, -0.9, -1.6],
     ['H2A', 2.0, 0.4, -1.6], ['H2A', -2.0, -0.4, 1.6], ['H2B', 0.4, 1.9, -1.4], ['H2B', -0.4, -1.9, 1.4]
   ];
+  const tailCap = new THREE.SphereGeometry(0.3, 10, 8);
   octamer.forEach(([name, x, y, z]) => {
-    const m = new THREE.Mesh(sph, mat(HIST[name], { rough: 0.5, metal: 0.05 }));
-    m.position.set(x, y, z);
-    m.scale.setScalar(1.75);
+    const m = new THREE.Mesh(sph, mat(HIST[name], { rough: 0.3, metal: 0.03, physical: true, clearcoat: 0.6 }));
+    m.position.set(x * 0.62, y, z * 0.62);
+    m.scale.set(1.45, 1.25, 1.45);
     m.userData = { role: 'histone', name };
     g.add(m);
     if (tails) {
       const dir = new THREE.Vector3(x, y * 0.4, z).normalize();
-      const t0 = dir.clone().multiplyScalar(2.0);
-      const t1 = dir.clone().multiplyScalar(4.2).add(new THREE.Vector3(0, (y > 0 ? 1 : -1) * 1.4, 0));
-      const t2 = dir.clone().multiplyScalar(5.6).add(new THREE.Vector3(0, (y > 0 ? 1 : -1) * 2.6, 0));
+      const t0 = dir.clone().multiplyScalar(2.4);
+      const t1 = dir.clone().multiplyScalar(4.4).add(new THREE.Vector3(0, (y > 0 ? 1 : -1) * 1.5, 0));
+      const t2 = dir.clone().multiplyScalar(5.9).add(new THREE.Vector3(0, (y > 0 ? 1 : -1) * 2.8, 0));
       const tc = new THREE.CatmullRomCurve3([t0, t1, t2]);
-      const tm = new THREE.Mesh(new THREE.TubeGeometry(tc, 12, 0.18, 5, false),
-        mat(HIST[name], { rough: 0.8, transparent: true, opacity: 0.75 }));
+      const tMat = mat(HIST[name], { rough: 0.45, physical: true, clearcoat: 0.4 });
+      const tm = new THREE.Mesh(new THREE.TubeGeometry(tc, 16, 0.3, 9, false), tMat);
       tm.userData = { role: 'tail', name };
-      g.add(tm);
+      const tip = new THREE.Mesh(tailCap, tMat);
+      tip.position.copy(t2);
+      tip.userData = { role: 'tail', name };
+      g.add(tm, tip);
     }
   });
 
   if (h1) {
-    const m = new THREE.Mesh(sph, mat(0xc678ff, { rough: 0.5 }));
+    const m = new THREE.Mesh(sph, mat(0xc678ff, { rough: 0.3, physical: true, clearcoat: 0.6 }));
     m.position.set(R * 0.95, -turns * pitch / 2 - 0.6, 0);
-    m.scale.setScalar(2.0);
+    m.scale.set(1.9, 1.6, 1.9);
     m.userData = { role: 'histone', name: 'H1' };
     g.add(m);
   }
@@ -172,8 +217,8 @@ function buildNucleosome(THREE, { unwrap = 0, tails = true, h1 = false, detail =
 }
 
 /* frame the scene, then lift the camera off the equator so helical pitch reads */
-function angleView(api, size, elev = 0.38, azim = 0.55) {
-  fitView(api, size, size * Math.min(1.35, Math.max(1, api.camera.aspect)));
+function angleView(api, size, elev = 0.38, azim = 0.55, pad = 1.04) {
+  fitView(api, size, size * Math.min(1.35, Math.max(1, api.camera.aspect)), pad);
   const d = api.camera.position.z;
   api.camera.position.set(
     d * Math.cos(elev) * Math.sin(azim),
@@ -181,6 +226,50 @@ function angleView(api, size, elev = 0.38, azim = 0.55) {
     d * Math.cos(elev) * Math.cos(azim));
   api.controls.update();
   api.setHome();
+}
+
+/* Centre a group on its own bounding box and fill the frame with it. Fitting to a
+   guessed size left most of these figures at about 60% of the available height, and
+   left the unwrapping nucleosome hanging out of the bottom of its stage. Returns the
+   offset applied, so a figure that rebuilds its contents can keep the same framing. */
+function frameGroup(api, g, { elev = 0.38, azim = 0.55, pad = 1.06, offset = null } = {}) {
+  g.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(g);
+  if (!isFinite(bb.min.x)) return new THREE.Vector3();
+  const c = offset || bb.getCenter(new THREE.Vector3());
+  g.position.sub(c);
+  if (offset) return offset;
+  /* Solve for the distance by projecting the eight corners of the box through the
+     camera that will actually be used. Estimating from the box size alone ignores
+     perspective — the near end of a long object is much closer than the centre — and
+     that is what was pushing the ends of the fibre out of frame. */
+  g.updateMatrixWorld(true);
+  const b2 = new THREE.Box3().setFromObject(g);
+  const corners = [];
+  for (const x of [b2.min.x, b2.max.x])
+    for (const y of [b2.min.y, b2.max.y])
+      for (const z of [b2.min.z, b2.max.z]) corners.push(new THREE.Vector3(x, y, z));
+  const dir = new THREE.Vector3(
+    Math.cos(elev) * Math.sin(azim), Math.sin(elev), Math.cos(elev) * Math.cos(azim));
+  const cam = api.camera;
+  api.controls.target.set(0, 0, 0);
+  let d = Math.max(1e-3, b2.getSize(new THREE.Vector3()).length());
+  const probe = new THREE.Vector3();
+  for (let it = 0; it < 40; it++) {
+    cam.position.copy(dir).multiplyScalar(d);
+    cam.lookAt(0, 0, 0);
+    cam.updateMatrixWorld(true);
+    let m = 0;
+    for (const q of corners) m = Math.max(m, Math.abs(probe.copy(q).project(cam).x), Math.abs(probe.y));
+    if (!isFinite(m) || m <= 0) break;
+    if (Math.abs(m - 1) < 0.004) break;
+    d *= 1 + (m - 1) * 0.85;
+  }
+  cam.position.copy(dir).multiplyScalar(d * pad);
+  cam.lookAt(0, 0, 0);
+  api.controls.update();
+  api.setHome();
+  return c;
 }
 
 /* cheap nucleosome for crowd scenes: a disc with a DNA torus around it */
@@ -226,7 +315,7 @@ export default {
         lede: 'Before the levels of packing, the result. This is a nucleus cut open: every chromosome is a separate chain, confined to its own patch of space. Scroll to move through it.',
         viewer: {
           camera: [0, 22, 84], target: [0, -2, 0], envTint: 'cool',
-          dof: { aperture: 0.00042, maxblur: 0.0038 }, bloom: { strength: 0.22, threshold: 1.2 },
+          dof: { aperture: 0.00042, maxblur: 0.0038 }, bloom: { strength: 0.13, threshold: 1.9 },
           minDistance: 24, maxDistance: 220,
           build(api) {
             const rnd = rng(90210);
@@ -237,8 +326,10 @@ export default {
               const steps = Math.round(26 + site.mb / 9);
               const pts = territoryWalk(THREE, site, rnd, steps);
               const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
-              const geo = new THREE.TubeGeometry(curve, steps * 7, R * 0.019, 7, false);
-              const m = new THREE.Mesh(geo, mat(site.color, { rough: 0.33, metal: 0.04, physical: true, clearcoat: 0.55 }));
+              const geo = new THREE.TubeGeometry(curve, steps * 4, R * 0.026, 7, false);
+              /* standard rather than physical: twenty-three of these fill the frame, and a
+                 clearcoat lobe on each costs more frame time than it returns */
+              const m = new THREE.Mesh(geo, mat(site.color, { rough: 0.26, metal: 0.05, env: 1.35 }));
               m.userData.site = site;
               chrom.add(m);
               groups.push(m);
@@ -253,11 +344,14 @@ export default {
               // a sphere with a quarter wedge taken out of the front and the crown
               // removed. three's phi runs from -X at 0 through +Z at a half turn, so a
               // gap centred on the camera means starting the surface three quarters round.
-              new THREE.SphereGeometry(R * 1.15, 96, 64, Math.PI * 0.75, Math.PI * 1.5, Math.PI * 0.18, Math.PI * 0.82),
-              new THREE.MeshPhysicalMaterial({
-                color: 0x5c6773, map: envTexture, roughness: 0.62, metalness: 0.05,
-                clearcoat: 0.3, clearcoatRoughness: 0.55, envMapIntensity: 0.5,
-                side: THREE.DoubleSide
+              new THREE.SphereGeometry(R * 1.15, 72, 44, Math.PI * 0.75, Math.PI * 1.5, Math.PI * 0.18, Math.PI * 0.82),
+              /* Phong, not physical: this surface covers most of the frame, and the
+                 image-based lighting in the standard shader is sampled per fragment —
+                 on a software rasteriser it was costing more frame time than the
+                 twenty-three chromosomes in front of it put together. */
+              new THREE.MeshPhongMaterial({
+                color: 0x39424e, map: envTexture, specular: 0x202830, shininess: 18,
+                side: THREE.BackSide
               })
             );
             shell.position.y = 0;
@@ -309,7 +403,10 @@ export default {
           }
         ]
       });
-      root.append(sc.root);
+      /* the showcase's full-bleed margins at narrow widths assume it sits inside a
+         .band, which is what supplies the page gutter they cancel */
+      root.append(el('section', { class: 'band', style: 'padding-bottom:0' },
+        el('div', { class: 'wrap' }, sc.root)));
       ctx.onCleanup(() => envTexture?.dispose());
     }
 
@@ -367,6 +464,9 @@ export default {
 
     const v1 = makeViewer(ctx, f1.stage, {
       autoRotate: true, autoRotateSpeed: 0.8,
+      /* the chromatin teal sits above the bloom threshold at the default exposure,
+         and a glowing halo round every tube loses the moulded look */
+      exposure: 1.2, bloom: { strength: 0.13, threshold: 1.9 },
       build(api) { setLevel(api, level); }
     });
 
@@ -385,29 +485,30 @@ export default {
       if (!api) return;
       clearGroup(api);
       const L = LEVELS[i];
-      let g, size = 40, elev = 0.3;
+      let g, elev = 0.3;
       if (L.id === 'duplex') {
         g = new THREE.Group();
         const dup = buildHelix(THREE, 'ATGGCGCATTAGCCGTTAGCATCGGATCCGTAACGTTACGGATCAGCTAGGCATCGATTA', { style: 'ball' });
         g.add(dup);
         g.scale.setScalar(0.34 / 1.13);            // helix builder units → nm
-        size = 22; elev = 0.12;
+        g.rotation.z = -Math.PI / 2;               // lay it along the wide axis of the stage
+        elev = 0.22;
       } else if (L.id === 'nucleosome') {
         g = buildNucleosome(THREE, { unwrap: 0, tails: true, h1: true });
-        size = 18; elev = 0.42;
+        elev = 0.8;
       } else if (L.id === 'fibre') {
         g = buildFibre(THREE);
-        size = 125; elev = 0.3;
+        elev = 0.3;
       } else if (L.id === 'loop') {
         g = buildLoopDomain(THREE);
-        size = 215; elev = 0.16;
+        elev = 0.16;
       } else {
         g = buildMitotic(THREE);
-        size = 560; elev = 0.12;
+        elev = 0.12;
       }
       levelGroup = g;
       api.scene.add(g);
-      angleView(api, size, elev, 0.5);
+      frameGroup(api, g, { elev, azim: 0.5, pad: 1.05 });
       out1.set(`${L.name}\nDNA shown: ${L.shown}\ncontour length: ${L.contour}\nlinear compaction: ${L.compaction}`);
       lvlNote.textContent = L.text;
     }
@@ -432,12 +533,15 @@ export default {
     /* --- builders for the crowd levels --- */
     function sharedGeos() {
       return {
-        core: new THREE.CylinderGeometry(5.5, 5.5, 5.5, 14),
-        ring: new THREE.TorusGeometry(6.2, 1.0, 6, 20)
+        core: discGeometry(THREE, 5.4, 2.9, 1.5, 28),
+        ring: new THREE.TorusGeometry(6.4, 1.5, 12, 30)
       };
     }
     function sharedMats() {
-      return { core: mat(0x4a6fa5, { rough: 0.55 }), dna: mat(DNA_C, { rough: 0.3, metal: 0.2 }) };
+      return {
+        core: mat(0x4a6fa5, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.7 }),
+        dna: mat(DNA_C, { rough: 0.24, metal: 0.03, physical: true, clearcoat: 0.7 })
+      };
     }
 
     function buildFibre(THREE) {
@@ -458,16 +562,16 @@ export default {
         g.add(nuc);
       }
       const curve = new THREE.CatmullRomCurve3(pts);
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 160, 1.0, 6, false), mats.dna));
-      const lab = label('≈ 10 nm fibre — irregular in vivo, not a tidy solenoid', { color: PAL.ink2, size: 9 });
-      lab.position.set(0, 26, 0);
+      g.add(cappedTube(THREE, curve, 1.6, mats.dna, { tubular: 150, radial: 12 }));
+      const lab = label('≈ 10 nm fibre — irregular in vivo, not a tidy solenoid', { color: PAL.ink2, size: 5.5 });
+      lab.position.set(0, 30, 0);
       g.add(lab);
       return g;
     }
 
     function buildLoopDomain(THREE) {
       const g = new THREE.Group();
-      const fibreMat = mat(DNA_C, { rough: 0.35, metal: 0.15 });
+      const fibreMat = mat(DNA_C, { rough: 0.26, metal: 0.04, physical: true, clearcoat: 0.65 });
       const r = rng(11);
       /* three loops of chromatin emerging from one anchor */
       const anchor = new THREE.Vector3(0, -72, 0);
@@ -484,25 +588,28 @@ export default {
         }
         pts.push(anchor.clone().add(new THREE.Vector3(5, 0, 5)));
         const curve = new THREE.CatmullRomCurve3(pts, true);
-        g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 220, 4.6, 8, true), fibreMat));
+        g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 180, 6.0, 12, true), fibreMat));
       }
       /* cohesin ring at the base, holding the two anchors together */
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(15, 3.4, 10, 36), mat(0xc678ff, { rough: 0.4 }));
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(16, 4.2, 16, 48),
+        mat(0xc678ff, { rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.8 }));
       ring.position.copy(anchor);
       ring.rotation.x = Math.PI / 2.2;
       g.add(ring);
-      const l1 = label('cohesin ring at the CTCF anchors', { color: '#c678ff', size: 13 });
-      l1.position.set(0, -90, 0); g.add(l1);
-      const l2 = label('≈ 200 kb loop', { color: PAL.ink2, size: 14 });
+      const l1 = label('cohesin ring at the CTCF anchors', { color: '#c678ff', size: 9 });
+      l1.position.set(0, -92, 0); g.add(l1);
+      const l2 = label('≈ 200 kb loop', { color: PAL.ink2, size: 11 });
       l2.position.set(0, 74, 0); g.add(l2);
       return g;
     }
 
     function buildMitotic(THREE) {
       const g = new THREE.Group();
-      const loopMat = mat(0x2ee6c2, { rough: 0.4, metal: 0.1 });
-      const axisMat = mat(0xff4fa3, { rough: 0.5 });
-      const loopGeo = new THREE.TorusGeometry(26, 4.2, 6, 20, Math.PI * 1.5);
+      const loopMat = mat(0x2ee6c2, { rough: 0.26, metal: 0.04, physical: true, clearcoat: 0.7 });
+      const axisMat = mat(0xff4fa3, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.7 });
+      /* a closed torus, not an arc: an arc of tube leaves two open ends per loop,
+         and there are a hundred of them */
+      const loopGeo = new THREE.TorusGeometry(26, 5.4, 9, 24);
       for (const side of [-1, 1]) {
         const chromatid = new THREE.Group();
         const H = 460, N = 54;
@@ -518,7 +625,7 @@ export default {
           loop.scale.setScalar(pinch);
           chromatid.add(loop);
         }
-        const axis = new THREE.Mesh(new THREE.CylinderGeometry(5, 5, H, 10), axisMat);
+        const axis = new THREE.Mesh(new THREE.CapsuleGeometry(6, H, 8, 20), axisMat);
         chromatid.add(axis);
         chromatid.position.x = side * 34;
         g.add(chromatid);
@@ -543,16 +650,17 @@ export default {
       title: 'One nucleosome, unwrapping',
       hint: 'orbit · drag the unwrap slider',
       legend: [['#2ee6c2', 'DNA (and H4)'], ['#7aa2ff', 'H3'], ['#ff4fa3', 'H2A'], ['#ffb02e', 'H2B'], ['#c678ff', 'linker histone H1']],
-      note: 'Octamer subunits are drawn as spheres in approximately their crystallographic arrangement — (H3–H4)₂ tetramer in the middle, H2A–H2B dimers at the faces — not as real protein surfaces. Wrap length here is 1.65 turns of a 4.3 nm superhelix; the real particle holds 147 bp over that path. Released DNA is drawn truncated so the particle stays in frame — in reality it continues as linker into the next nucleosome.'
+      note: 'Octamer subunits are drawn as lobes moulded onto a disc-shaped core, in approximately their crystallographic arrangement — (H3–H4)₂ tetramer in the middle, H2A–H2B dimers at the faces — not as real protein surfaces. Wrap length here is 1.65 turns of a 4.3 nm superhelix; the real particle holds 147 bp over that path. Released DNA is drawn truncated so the particle stays in frame — in reality it continues as linker into the next nucleosome.'
     });
     w2.append(f2.root);
 
-    let unwrap = 0, showTails = true, showH1 = true, nucGroup = null, framedNuc = false;
+    let unwrap = 0, showTails = true, showH1 = true, nucGroup = null, framedNuc = false, nucOffset = null;
     const out2 = readout();
     f2.stage.append(el('div', { class: 'overlay' }, out2));
 
     const v2 = makeViewer(ctx, f2.stage, {
       autoRotate: true, autoRotateSpeed: 0.7,
+      exposure: 1.2, bloom: { strength: 0.13, threshold: 1.9 },
       build(api) {
         rebuildNuc(api);
         api.hover(() => nucGroup ? nucGroup.children : [], hit => {
@@ -560,6 +668,7 @@ export default {
           if (d.role === 'histone') return d.name === 'H1' ? 'Linker histone H1\nclamps entry and exit DNA' : `Histone ${d.name}\npart of the octamer core`;
           if (d.role === 'tail') return `${d.name} tail\nunstructured, protrudes between DNA gyres —\nthis is what carries acetylation and methylation marks`;
           if (d.role === 'dna') return '147 bp of DNA\nminor groove faces the core every ~10 bp';
+          if (d.role === 'core') return 'Histone octamer core\na wedge-shaped disc ~6.5 nm across,\n11 nm with the DNA wrapped on it';
           return null;
         });
       }
@@ -573,7 +682,8 @@ export default {
       }
       nucGroup = buildNucleosome(THREE, { unwrap, tails: showTails, h1: showH1 });
       api.scene.add(nucGroup);
-      if (!framedNuc) { angleView(api, 18, 0.4, 0.55); framedNuc = true; }
+      if (!framedNuc) { nucOffset = frameGroup(api, nucGroup, { elev: 0.8, azim: 0.35, pad: 1.05 }); framedNuc = true; }
+      else frameGroup(api, nucGroup, { offset: nucOffset });
       const bpOn = Math.round(147 * (nucGroup.userData.turns / 1.65));
       const state = unwrap < 0.12 ? 'fully wrapped — site occluded'
         : unwrap < 0.45 ? 'outer turn breathing — spontaneous, happens constantly'

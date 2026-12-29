@@ -1,9 +1,220 @@
 import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
-  canvas2d, quiz, label, mat, rng,
+  canvas2d, quiz, label, mat, rng, showcase, contactShadow,
   CODON_TABLE, AA_NAME, AA_CLASS, CLASS_COLOR, BASE_COLOR,
   PAL, THREE
 } from '../kit.js';
+
+/* ---------------------------------------------------------------------------
+   The ribosome model used by the opening showcase. 1 world unit = 1 nm, so the
+   assembled particle is about 30 nm across, the exit tunnel about 10 nm long,
+   and the three codons under the tRNAs really are 1 nm apart.
+--------------------------------------------------------------------------- */
+
+const RIBO = {
+  small: '#2ee6c2', large: '#7aa2ff', rrna: '#c678ff', tunnel: '#243448',
+  tA: '#ff9a21', tP: '#f6cf6a', tE: '#8d8371', chain: '#ff7a5e', mrna: '#7f93a6'
+};
+
+/* A closed, irregular surface instead of a ball — or a pile of balls, which is
+   what a subunit built from primitives looks like, and which cannot be made
+   translucent without showing its own insides. One sphere, displaced by a few
+   angular gaussians, stays watertight and reads as something moulded. */
+function blobGeometry(THREE, radius, bumps = [], squash = [1, 1, 1], seg = 56) {
+  const geo = new THREE.SphereGeometry(radius, seg, Math.round(seg * 0.66));
+  const pos = geo.attributes.position;
+  const v = new THREE.Vector3(), n = new THREE.Vector3();
+  const bs = bumps.map(b => ({ dir: new THREE.Vector3(...b.dir).normalize(), amp: b.amp, s: b.s }));
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    n.copy(v).normalize();
+    let f = 1;
+    for (const b of bs) {
+      const d = n.angleTo(b.dir);
+      f += b.amp * Math.exp(-(d * d) / (2 * b.s * b.s));
+    }
+    v.multiplyScalar(f);
+    pos.setXYZ(i, v.x * squash[0], v.y * squash[1], v.z * squash[2]);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/* a thick tube with both ends closed */
+function cappedTube(THREE, curve, radius, material, tubular = 90, radial = 14) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, tubular, radius, radial, false), material));
+  const cap = new THREE.SphereGeometry(radius, radial, Math.max(8, radial - 4));
+  [0, 1].forEach(t => {
+    const m = new THREE.Mesh(cap, material);
+    m.position.copy(curve.getPoint(t));
+    g.add(m);
+  });
+  return g;
+}
+
+function setOpacity(obj, o) {
+  obj.traverse(c => {
+    if (!c.material || Array.isArray(c.material)) return;
+    c.material.transparent = o < 1;
+    c.material.opacity = o;
+    c.material.depthWrite = o >= 0.98;
+    c.material.needsUpdate = true;
+  });
+}
+
+const skin = (color, o = {}) => mat(color, { rough: 0.3, metal: 0.03, physical: true, clearcoat: 0.6, ...o });
+
+/* E, P and A codons, 5′→3′ left to right: …GCU AAG GUG… */
+const SHOW_CODONS = ['GCU', 'AAG', 'GUG'];
+const SHOW_PAIR = { A: 'U', U: 'A', G: 'C', C: 'G' };
+const NT = 0.42;                   // drawn spacing between bases, nm
+const SITE_X = { E: -3 * NT, P: 0, A: 3 * NT };
+
+function ribosomeModel(THREE) {
+  const g = new THREE.Group();
+  const P = {};                                   // named points, model space
+
+  /* ---- 60S: body, central protuberance, L1 and P stalks, interface dimple ---- */
+  const largeMat = skin(RIBO.large, { rough: 0.32, clearcoat: 0.62 });
+  const large = new THREE.Mesh(blobGeometry(THREE, 9.4, [
+    { dir: [0, 1, -0.35], amp: 0.42, s: 0.30 },      // central protuberance
+    { dir: [-1, 0.55, 0.25], amp: 0.44, s: 0.26 },   // L1 stalk
+    { dir: [1, 0.45, 0.05], amp: 0.40, s: 0.24 },    // P stalk
+    { dir: [0.2, 0.9, 0.7], amp: 0.16, s: 0.35 },
+    { dir: [0, -1, 0.15], amp: -0.16, s: 0.5 },      // the interface is concave
+    { dir: [-0.25, -0.3, -1], amp: 0.18, s: 0.5 },
+    { dir: [0.9, -0.3, 0.5], amp: 0.14, s: 0.45 }
+  ], [1.16, 0.94, 1.02], 56), largeMat);
+  large.position.set(0, 8.2, 0);
+  g.add(large);
+
+  /* ---- 40S: body, head, platform, toe ---- */
+  const smallMat = skin(RIBO.small, { rough: 0.34, clearcoat: 0.6 });
+  const small = new THREE.Mesh(blobGeometry(THREE, 7.0, [
+    { dir: [0.55, 1, -0.25], amp: 0.44, s: 0.30 },   // head
+    { dir: [-0.75, 0.7, 0.45], amp: 0.34, s: 0.32 }, // platform
+    { dir: [-1, -0.55, 0], amp: 0.30, s: 0.30 },     // toe
+    { dir: [0.6, -0.6, 0.4], amp: 0.18, s: 0.4 },
+    { dir: [0, 1, 0.45], amp: -0.16, s: 0.26 },      // the neck, between head and body
+    { dir: [0.1, 0.4, -1], amp: 0.16, s: 0.45 }
+  ], [1.28, 0.98, 0.98], 56), smallMat);
+  small.position.set(0, -8.7, 0);
+  g.add(small);
+
+  /* ---- the message, threaded through the channel between them ---- */
+  const mrnaMat = skin(RIBO.mrna, { rough: 0.55, clearcoat: 0.25 });
+  const mPath = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-13.5, -1.7, 3.6), new THREE.Vector3(-7, -2.1, 0.9),
+    new THREE.Vector3(0, -2.0, 0.1), new THREE.Vector3(7, -2.1, 0.9),
+    new THREE.Vector3(13.5, -1.7, 3.6)
+  ]);
+  const mrna = cappedTube(THREE, mPath, 0.5, mrnaMat, 90, 12);
+  g.add(mrna);
+
+  /* the three codons in the sites, one bead per base, sitting on the message */
+  const baseGeo = new THREE.SphereGeometry(0.3, 14, 11);
+  const bases = new THREE.Group();
+  const antis = new THREE.Group();
+  ['E', 'P', 'A'].forEach((site, ci) => {
+    [...SHOW_CODONS[ci]].forEach((b, bi) => {
+      const x = SITE_X[site] + (bi - 1) * NT;
+      const m = new THREE.Mesh(baseGeo, skin(BASE_COLOR[b], { rough: 0.22, clearcoat: 0.8 }));
+      m.position.set(x, -1.18, 0.6);
+      bases.add(m);
+      const a = new THREE.Mesh(baseGeo, skin(BASE_COLOR[SHOW_PAIR[b]], { rough: 0.22, clearcoat: 0.8 }));
+      a.position.set(x, -0.48, 0.6);
+      antis.add(a);
+    });
+  });
+  g.add(bases, antis);
+  P.codonA = new THREE.Vector3(SITE_X.A, -1.18, 0.6);
+  P.decoding = new THREE.Vector3(SITE_X.A, -0.48, 0.9);
+  P.mrnaIn = new THREE.Vector3(11.5, -1.8, 2.8);
+
+  /* ---- three tRNAs: anticodon in the channel, elbow fanned out, CCA at the PTC ---- */
+  const PTC = new THREE.Vector3(0, 4.4, -2.0);
+  P.ptc = PTC.clone();
+  const tCol = { E: RIBO.tE, P: RIBO.tP, A: RIBO.tA };
+  const tRNA = {};
+  ['E', 'P', 'A'].forEach(site => {
+    const s = site === 'E' ? -1 : site === 'A' ? 1 : 0;
+    const x0 = SITE_X[site];
+    const pts = [
+      new THREE.Vector3(x0, 0.75, 0.1),
+      new THREE.Vector3(x0 + s * 1.1, 2.2, -0.5),
+      new THREE.Vector3(x0 + s * 4.6, 6.2, -1.4),
+      new THREE.Vector3(x0 + s * 3.0, 7.4, -3.4),
+      new THREE.Vector3(x0 + s * 0.9, 5.2, -2.6)
+    ];
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const m = skin(tCol[site], { rough: 0.3, clearcoat: 0.6 });
+    const t = cappedTube(THREE, curve, 0.95, m, 48, 12);
+    g.add(t);
+    tRNA[site] = t;
+    P['elbow' + site] = pts[2].clone();
+    P['cca' + site] = pts[4].clone();
+    if (site !== 'E') {                              // E-site tRNA has given up its cargo
+      const aa = new THREE.Mesh(new THREE.SphereGeometry(0.62, 20, 16),
+        skin(RIBO.chain, { rough: 0.25, clearcoat: 0.8 }));
+      aa.position.copy(pts[4]).add(new THREE.Vector3(s * 0.2, -0.5, 0.2));
+      g.add(aa);
+    }
+  });
+
+  /* ---- the peptidyl transferase centre: rRNA, not protein ---- */
+  const ptcMat = skin(RIBO.rrna, { rough: 0.22, clearcoat: 0.85, emissive: 0xc678ff, emissiveIntensity: 0.22 });
+  const ptcCoil = [];
+  for (let i = 0; i <= 60; i++) {
+    const t = i / 60, a = t * Math.PI * 4.2;
+    ptcCoil.push(new THREE.Vector3(
+      PTC.x + Math.cos(a) * (1.9 - t * 0.5),
+      PTC.y - 1.1 + t * 2.4,
+      PTC.z + Math.sin(a) * (1.9 - t * 0.5)));
+  }
+  const ptc = cappedTube(THREE, new THREE.CatmullRomCurve3(ptcCoil), 0.5, ptcMat, 100, 10);
+  g.add(ptc);
+
+  /* ---- exit tunnel: ~10 nm from the PTC to the back of the 60S ---- */
+  const tunnelPath = new THREE.CatmullRomCurve3([
+    PTC.clone().add(new THREE.Vector3(0, 0.4, -0.3)),
+    new THREE.Vector3(0.9, 7.2, -4.6),
+    new THREE.Vector3(0.2, 10.4, -7.4),
+    new THREE.Vector3(-1.0, 13.0, -9.4)
+  ]);
+  const tunnel = new THREE.Mesh(
+    new THREE.TubeGeometry(tunnelPath, 64, 1.05, 12, true),
+    mat(RIBO.tunnel, { rough: 0.5, physical: true, clearcoat: 0.3, transparent: true, opacity: 0.85 }));
+  g.add(tunnel);
+  P.tunnelMouth = new THREE.Vector3(-1.0, 13.0, -9.4);
+  P.tunnelMid = new THREE.Vector3(0.4, 9.0, -6.2);
+
+  /* the nascent chain: inside the tunnel, then folding away outside it */
+  const chainPath = new THREE.CatmullRomCurve3([
+    PTC.clone(),
+    new THREE.Vector3(0.9, 7.2, -4.6),
+    new THREE.Vector3(0.2, 10.4, -7.4),
+    new THREE.Vector3(-1.1, 13.4, -9.8),
+    new THREE.Vector3(-2.6, 15.6, -12.4),
+    new THREE.Vector3(-1.2, 17.6, -15.0),
+    new THREE.Vector3(1.4, 18.2, -17.4)
+  ]);
+  const chainMat = skin(RIBO.chain, { rough: 0.26, clearcoat: 0.7 });
+  const chain = new THREE.Group();
+  const beadGeo = new THREE.SphereGeometry(0.56, 14, 11);
+  const NB = 26;
+  for (let i = 0; i < NB; i++) {
+    const b = new THREE.Mesh(beadGeo, chainMat);
+    b.position.copy(chainPath.getPoint(i / (NB - 1)));
+    chain.add(b);
+  }
+  g.add(chain);
+  P.chainOut = new THREE.Vector3(-1.5, 17.0, -14.0);
+  P.largeFace = new THREE.Vector3(-7.5, 13.5, 4.0);
+  P.smallFace = new THREE.Vector3(-6.5, -13.0, 4.0);
+
+  return { group: g, parts: { large, small, mrna, bases, antis, tRNA, ptc, tunnel, chain }, P };
+}
 
 const rna = s => s.replace(/T/g, 'U');
 const aaColor = aa => aa === '*' ? '#e8eef4' : (CLASS_COLOR[AA_CLASS[aa]] || PAL.ink3);
@@ -26,15 +237,110 @@ export default {
   questions: ['What actually enforces the genetic code?', 'What happens in one elongation cycle?', 'Why is translation so error-prone?', 'Why does mRNA level not predict protein level?'],
 
   async render(root, ctx) {
+
+    /* ============ 0 · showcase: the ribosome, mid-elongation ============ */
+    {
+      let model = null;
+      const at = key => () => model
+        ? model.group.localToWorld(model.P[key].clone())
+        : new THREE.Vector3();
+      /* the large subunit is opened up from step 2 onward, because everything
+         worth naming after that is inside it */
+      const xray = (o, so = Math.min(1, o + 0.25)) => () => { if (model) { setOpacity(model.parts.large, o); setOpacity(model.parts.small, so); } };
+
+      const sc = showcase(ctx, {
+        kicker: 'The machine at the centre of the cell',
+        title: 'A ribosome, caught in the middle of making a protein',
+        lede: 'Two subunits, one message and three tRNAs. The subunits are drawn a little apart, and the large one is made translucent from the second step on, so that the parts doing the work stay visible. Scroll to move through it.',
+        viewer: {
+          camera: [0, 3, 54], target: [0, 1.5, 0], envTint: 'cool',
+          exposure: 1.12, envIntensity: 1.12, keyIntensity: 1.45,
+          dof: { aperture: 0.00038, maxblur: 0.004 }, bloom: { strength: 0.13, threshold: 1.9 },
+          minDistance: 6, maxDistance: 160,
+          build(api) {
+            model = ribosomeModel(THREE);
+            api.scene.add(model.group);
+            const sh = contactShadow(26, { opacity: 0.4 });
+            sh.position.y = -19.5;
+            api.scene.add(sh);
+            api.scene.fog = new THREE.FogExp2(0x070a0e, 0.0055);
+          },
+          tick(api, dt, t) {
+            /* the ratchet: the small subunit rotates a degree or two against the
+               large one on every cycle, and it is the only motion here */
+            if (model) model.parts.small.rotation.y = Math.sin(t * 0.55) * 0.035;
+          }
+        },
+        steps: [
+          {
+            title: 'Two subunits close around the message',
+            body: 'The human ribosome is built from a <strong>40S</strong> subunit (one rRNA, about 33 proteins) and a <strong>60S</strong> subunit (three rRNAs, about 47 proteins). They clamp the mRNA in a channel between them. Two-thirds of the mass is RNA, not protein.',
+            camera: [0, 3, 54], target: [0, 1.5, 0],
+            onEnter() { if (model) { setOpacity(model.parts.large, 1); setOpacity(model.parts.small, 1); } },
+            pins: () => [
+              { at: at('largeFace'), label: '60S subunit', detail: '3 rRNAs · ~47 proteins', tone: '3' },
+              { at: at('smallFace'), label: '40S subunit', detail: '1 rRNA · ~33 proteins', tone: '1' },
+              { at: at('mrnaIn'), label: 'mRNA', detail: 'enters 3′ side, read 5′→3′', tone: '2' }
+            ]
+          },
+          {
+            title: 'Three slots, in a row',
+            body: 'The channel has three tRNA sites: <strong>A</strong> for arrival, <strong>P</strong> for the growing peptide, <strong>E</strong> for exit. Their anticodons sit on adjacent codons about a nanometre apart; the bodies fan out, so the elbows are five nanometres apart.',
+            camera: [26, 11, 40], target: [0, 3, -1],
+            onEnter: xray(0.15),
+            pins: () => [
+              { at: at('elbowA'), label: 'A site', detail: 'charged tRNA arrives here', tone: '4' },
+              { at: at('elbowP'), label: 'P site', detail: 'holds the growing chain', tone: '2' },
+              { at: at('elbowE'), label: 'E site', detail: 'deacylated tRNA, on its way out', tone: '3' }
+            ]
+          },
+          {
+            title: 'The decoding centre checks three bases',
+            body: 'All the ribosome verifies is that the anticodon pairs with the codon in the A site. It never inspects the amino acid on the other end — which is why the code is really enforced one step earlier, by the enzymes that charge the tRNA.',
+            camera: [3.0, 5.0, 12], target: [1.26, -0.8, 0.4],
+            onEnter: xray(0.1, 0.22),
+            pins: () => [
+              { at: at('codonA'), label: 'Codon', detail: 'GUG, on the mRNA', tone: '1' },
+              { at: at('decoding'), label: 'Anticodon', detail: '3′-CAC-5′, on the tRNA', tone: '4' }
+            ]
+          },
+          {
+            title: 'The catalyst is RNA',
+            body: 'The <strong>peptidyl transferase centre</strong>, where the bond is actually made, contains no protein within reach of the reaction — it is built from 28S rRNA. The ribosome is a <strong>ribozyme</strong>, which is strong evidence that translation predates the proteins now decorating it.',
+            camera: [11, 7.5, 17], target: [0, 4.4, -2],
+            onEnter: xray(0.12),
+            pins: () => [
+              { at: at('ptc'), label: 'Peptidyl transferase centre', detail: '28S rRNA · no protein', tone: '2' },
+              { at: at('ccaP'), label: 'P-site CCA end', detail: 'delivers the chain', tone: '4' }
+            ]
+          },
+          {
+            title: 'And the protein leaves through a tunnel',
+            body: 'From the catalytic centre the chain threads a tunnel about 80–100 Å long, holding roughly 30–40 residues, and emerges on the far side of the 60S. Folding starts there, while the rest of the protein is still being made.',
+            camera: [-18, 22, -30], target: [-1, 12, -9],
+            onEnter: xray(0.26),
+            pins: () => [
+              { at: at('tunnelMid'), label: 'Exit tunnel', detail: '~80–100 Å · ~30–40 residues', tone: '3' },
+              { at: at('chainOut'), label: 'Nascent chain', detail: 'folding begins here', tone: '2' }
+            ]
+          }
+        ]
+      });
+      /* inside a band and a wrap: the full-bleed margins the stage uses at narrow
+         widths cancel a page gutter, and without one the step column loses its edge */
+      root.append(el('section', { class: 'band', style: 'padding-bottom:0' },
+        el('div', { class: 'wrap' }, sc.root)));
+    }
+
     /* ================= 1 · the adaptor ================= */
     const s1 = el('section', { class: 'band' });
     const w1 = el('div', { class: 'wrap' });
     s1.append(w1);
     w1.append(el('div', { class: 'prose' },
       el('h2', { text: 'The code is implemented by enzymes, not by the ribosome' }),
-      el('p', { html: 'A codon and an amino acid have no chemical affinity for each other. Something has to physically hold them in correspondence, and that something is <strong>transfer RNA</strong>: a small folded RNA with an anticodon at one end and an amino acid attached at the other. Francis Crick predicted it before it was found, and called it the adaptor hypothesis. The ribosome checks only one thing — whether the anticodon pairs with the codon in the A site. It never inspects the cargo.' }),
+      el('p', { html: 'A codon and an amino acid have no chemical affinity for each other. Something has to physically hold them in correspondence, and that something is <strong>transfer RNA</strong>: a small folded RNA with an anticodon at one end and an amino acid attached at the other. Francis Crick predicted it before it was found, and called it the adaptor hypothesis.' }),
       el('p', { html: 'Which means the genetic code is really enforced one step earlier, by the twenty <strong>aminoacyl-tRNA synthetases</strong>. Each one recognises a set of tRNAs and the one amino acid they must carry, and welds them together at the cost of an ATP. Put alanine on a tRNA<sup>Cys</sup> and the ribosome will happily insert alanine wherever the message says cysteine — this was the classic experiment that proved the point. If you want to change the code, as synthetic biologists do when they add a non-natural amino acid, you engineer a synthetase and a tRNA, not a ribosome.' }),
-      el('p', { html: 'The ribosome itself is a <strong>ribozyme</strong>. The peptidyl transferase centre that forms the peptide bond is made of RNA, not protein — strong evidence that translation predates the proteins that now decorate it. In humans the two subunits are the 40S (one rRNA, ~33 proteins) and the 60S (three rRNAs, ~47 proteins), and they clamp the message between them with three tRNA slots: <strong>A</strong> for arrival, <strong>P</strong> for the growing peptide, <strong>E</strong> for exit.' })));
+      ));
 
     /* ---- figure 1: elongation cycle ---- */
     const f1 = fig({
@@ -64,17 +370,27 @@ export default {
     function codonAt(k) { return seq.slice(startIdx + k * 3, startIdx + k * 3 + 3); }
     function nCodons() { return Math.floor((seq.length - startIdx) / 3); }
 
+    /* The tRNA is built from capsules rather than cylinders: an open cylinder end is
+       the clearest sign of an untouched primitive, and at this size the reader is
+       looking straight down two of them. */
     function makeTRNA(aa) {
       const g = new THREE.Group();
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 2.6, 10), mat(PAL.warn, { rough: 0.5 }));
-      stem.position.y = 1.3; g.add(stem);
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 1.5, 10), mat(PAL.warn, { rough: 0.5 }));
+      const body = skin(PAL.warn, { rough: 0.32, clearcoat: 0.55 });
+      const stem = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 2.2, 8, 18), body);
+      stem.position.y = 1.35; g.add(stem);
+      const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.27, 1.25, 8, 16), body);
       arm.position.set(0.6, 2.4, 0); arm.rotation.z = -Math.PI / 3; g.add(arm);
-      const anti = new THREE.Mesh(new THREE.BoxGeometry(CW * 0.9, 0.3, 0.5), mat('#ffd98a', { rough: 0.4 }));
-      anti.position.y = 0.1; g.add(anti);
+      const antiMat = skin('#ffd98a', { rough: 0.26, clearcoat: 0.7 });
+      const antiGeo = new THREE.SphereGeometry(0.2, 16, 12);
+      for (let k = -1; k <= 1; k++) {
+        const b = new THREE.Mesh(antiGeo, antiMat);
+        b.position.set(k * BW * 0.9, 0.08, 0.3);
+        g.add(b);
+      }
       if (aa) {
-        const cargo = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), mat(aaColor(aa), { rough: 0.3 }));
-        cargo.position.set(1.25, 2.9, 0); g.add(cargo);
+        const cargo = new THREE.Mesh(new THREE.SphereGeometry(0.48, 20, 16),
+          skin(aaColor(aa), { rough: 0.24, clearcoat: 0.75 }));
+        cargo.position.set(1.35, 3.0, 0); g.add(cargo);
         g.userData.cargo = cargo;
       }
       g.userData.aa = aa;
@@ -86,14 +402,18 @@ export default {
     function buildMessage(api) {
       if (mrnaGroup) { mrnaGroup.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); api.scene.remove(mrnaGroup); }
       mrnaGroup = new THREE.Group();
-      const geo = new THREE.BoxGeometry(BW * 0.88, 0.5, 0.55);
+      const geo = new THREE.SphereGeometry(0.27, 16, 12);
       for (let i = 0; i < seq.length; i++) {
-        const b = rna(seq[i]);
-        const m = new THREE.Mesh(geo, mat(BASE_COLOR[seq[i]] || PAL.N, { rough: 0.45 }));
-        m.position.set((i - startIdx) * BW, 0, 0);
+        const m = new THREE.Mesh(geo, skin(BASE_COLOR[seq[i]] || PAL.N, { rough: 0.26, clearcoat: 0.7 }));
+        m.position.set((i - startIdx) * BW, 0.08, 0.1);
         mrnaGroup.add(m);
       }
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.45, 14, 10), mat('#e8eef4', { rough: 0.3 }));
+      /* a continuous backbone under the bases, capped at both ends */
+      const bbCurve = new THREE.LineCurve3(
+        new THREE.Vector3(-startIdx * BW - 0.3, -0.34, 0),
+        new THREE.Vector3((seq.length - 1 - startIdx) * BW + 0.3, -0.34, 0));
+      mrnaGroup.add(cappedTube(THREE, bbCurve, 0.2, skin('#7f93a6', { rough: 0.5, clearcoat: 0.3 }), 2, 12));
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.45, 18, 14), skin('#e8eef4', { rough: 0.25, clearcoat: 0.7 }));
       cap.position.set((-1 - startIdx) * BW, 0, 0); mrnaGroup.add(cap);
       const capL = label("5′ cap", { color: PAL.ink3, size: 0.6 });
       capL.position.set((-1 - startIdx) * BW, 0.9, 0); mrnaGroup.add(capL);
@@ -125,7 +445,8 @@ export default {
       const show = chain.slice(-26);
       show.forEach((aa, k) => {
         const s = (show.length - 1 - k) * 0.62;
-        const b = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), mat(aaColor(aa), { rough: 0.35 }));
+        const b = new THREE.Mesh(new THREE.SphereGeometry(0.34, 18, 14),
+          skin(aaColor(aa), { rough: 0.24, clearcoat: 0.75 }));
         b.position.copy(chainPath(s));
         chainGroup.add(b);
       });
@@ -178,14 +499,25 @@ export default {
     }
 
     const view1 = makeViewer(ctx, f1.stage, {
-      camera: [0, 2, 20],
+      camera: [0, 2, 20], exposure: 1.2, bloom: { strength: 0.13, threshold: 1.9 },
       build(api) {
         scene1 = api;
         // ribosome subunits
         ribo = new THREE.Group();
-        const small = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 20), mat(PAL.accent, { rough: 0.55, transparent: true, opacity: 0.55 }));
+        /* the same irregular, closed surfaces used in the opening showcase, scaled to
+           this diagram — a translucent ball shows its own far side and reads as glass */
+        const small = new THREE.Mesh(blobGeometry(THREE, 1, [
+          { dir: [0.5, 1, -0.2], amp: 0.26, s: 0.4 },
+          { dir: [-0.8, 0.5, 0.4], amp: 0.2, s: 0.4 },
+          { dir: [-1, -0.5, 0], amp: 0.16, s: 0.4 }
+        ], [1, 1, 1], 56), skin(PAL.accent, { rough: 0.3, clearcoat: 0.6, transparent: true, opacity: 0.58 }));
         small.scale.set(3.6, 1.7, 2.6); small.position.y = -1.9;
-        const large = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 20), mat('#7aa2ff', { rough: 0.55, transparent: true, opacity: 0.45 }));
+        const large = new THREE.Mesh(blobGeometry(THREE, 1, [
+          { dir: [0, 1, -0.3], amp: 0.3, s: 0.34 },
+          { dir: [-1, 0.5, 0.2], amp: 0.26, s: 0.32 },
+          { dir: [1, 0.45, 0], amp: 0.24, s: 0.3 },
+          { dir: [0, -1, 0.2], amp: -0.12, s: 0.5 }
+        ], [1, 1, 1], 56), skin('#7aa2ff', { rough: 0.3, clearcoat: 0.6, transparent: true, opacity: 0.5 }));
         large.scale.set(4.0, 2.5, 3.0); large.position.y = 3.1;
         ribo.add(small, large);
         ['E', 'P', 'A'].forEach(s => {
@@ -196,9 +528,9 @@ export default {
         exit.position.set(-3.4, 5.6, 0); ribo.add(exit);
         api.scene.add(ribo);
         resetCycle(api);
-        fitView(api, 17, 23);
-        api.camera.position.y = 2.0;
-        api.controls.target.set(0, 2.0, 0);
+        fitView(api, 13.6, 19.5, 1.02);
+        api.camera.position.y = 2.3;
+        api.controls.target.set(0, 2.3, 0);
         api.controls.update();
         api.setHome();
       },
@@ -271,20 +603,21 @@ export default {
     const ptAt = p => new THREE.Vector3(Math.cos(ang(p)) * R, Math.sin(ang(p)) * R, 0);
 
     makeViewer(ctx, f2.stage, {
+      exposure: 1.2, bloom: { strength: 0.13, threshold: 1.9 },
       build(api) {
-        const loop = new THREE.Mesh(new THREE.TorusGeometry(R, 0.22, 10, 200, Math.PI * 1.88), mat('#2b6f8f', { rough: 0.5 }));
+        const loop = new THREE.Mesh(new THREE.TorusGeometry(R, 0.44, 16, 220, Math.PI * 1.88), skin('#2b6f8f', { rough: 0.35, clearcoat: 0.55 }));
         loop.rotation.z = Math.PI / 2 - Math.PI * 1.88;          // align the gap with the top
         api.scene.add(loop);
         const arcLen = (JAM_AT[1] - JAM_AT[0]) / LEN * Math.PI * 1.88;
-        const jam = new THREE.Mesh(new THREE.TorusGeometry(R, 0.42, 10, 40, arcLen), mat(PAL.warn, { rough: 0.4 }));
+        const jam = new THREE.Mesh(new THREE.TorusGeometry(R, 0.66, 16, 48, arcLen), skin(PAL.warn, { rough: 0.3, clearcoat: 0.6 }));
         jam.rotation.z = ang(JAM_AT[1]);
         jam.name = 'jam';
         api.scene.add(jam);
         // the closed-loop bridge at the top
-        const bridge = new THREE.Mesh(new THREE.SphereGeometry(0.75, 16, 12), mat('#e8eef4', { rough: 0.35 }));
+        const bridge = new THREE.Mesh(new THREE.SphereGeometry(0.95, 22, 16), skin('#e8eef4', { rough: 0.26, clearcoat: 0.7 }));
         bridge.position.set(0, R + 1.4, 0); api.scene.add(bridge);
         const bl = label('5′ cap — eIF4G — poly(A)', { color: PAL.ink3, size: 1.0 });
-        bl.position.set(0, R + 3.4, 0); api.scene.add(bl);
+        bl.position.set(0, R + 2.6, 0); api.scene.add(bl);
         const sl = label('start', { color: PAL.accent, size: 0.95 });
         sl.position.copy(ptAt(0)).multiplyScalar(1.1).add(new THREE.Vector3(2.6, 0.2, 0)); api.scene.add(sl);
         const el3 = label('stop', { color: PAL.accent2, size: 0.95 });
@@ -292,10 +625,15 @@ export default {
         const jl = label('rare codons', { color: PAL.warn, size: 0.9 });
         jl.position.copy(ptAt((JAM_AT[0] + JAM_AT[1]) / 2)).multiplyScalar(1.3); jl.name = 'jamlab';
         api.scene.add(jl);
-        instRibo = new THREE.InstancedMesh(new THREE.SphereGeometry(0.95, 18, 14), mat(0xffffff, { rough: 0.45 }), 42);
+        /* one irregular surface, instanced — a perfect sphere per ribosome was the
+           most primitive-looking thing in the chapter */
+        instRibo = new THREE.InstancedMesh(blobGeometry(THREE, 1.3, [
+          { dir: [0.4, 1, 0], amp: 0.22, s: 0.4 },
+          { dir: [-0.8, -0.3, 0.3], amp: 0.16, s: 0.45 }
+        ], [1, 0.92, 1], 32), skin(0xffffff, { rough: 0.3, clearcoat: 0.6 }), 42);
         instRibo.count = 0;
         api.scene.add(instRibo);
-        fitView(api, 2 * R + 9, 2 * R + 9);
+        fitView(api, 2 * R + 7.0, 2 * R + 5.8, 1.02);
       },
       tick(api, dt) {
         simTime += dt;
@@ -319,7 +657,7 @@ export default {
         instRibo.count = riboPos.length;
         riboPos.forEach((p, i) => {
           dummy.position.copy(ptAt(p));
-          dummy.position.z = 0.9;
+          dummy.position.z = 1.0;
           dummy.updateMatrix();
           instRibo.setMatrixAt(i, dummy.matrix);
           const inJam = rareOn && p >= JAM_AT[0] && p <= JAM_AT[1];
@@ -419,7 +757,7 @@ export default {
 
     w3.append(el('div', { class: 'prose' },
       el('h3', { text: 'Folding starts before the protein is finished' }),
-      el('p', { html: 'The nascent chain leaves through an exit tunnel about 80–100 Å long that holds roughly 30–40 residues. Beyond it, the protein begins folding while the rest is still being made — <strong>co-translational folding</strong> — often with chaperones waiting at the tunnel mouth. Because folding happens in sequence order and under time pressure, the order in which a chain emerges matters, which is one reason synonymous codon changes that alter local speed can change the final structure or its yield. Structure prediction models such as <a href="#/alphafold">AlphaFold</a> ignore this entirely: they predict the equilibrium fold of a full-length sequence, not the path by which a ribosome gets there.' })));
+      el('p', { html: 'Beyond the exit tunnel the protein begins folding while the rest is still being made — <strong>co-translational folding</strong> — often with chaperones waiting at the tunnel mouth. Because folding happens in sequence order and under time pressure, the order in which a chain emerges matters, which is one reason synonymous codon changes that alter local speed can change the final structure or its yield. Structure prediction models such as <a href="#/alphafold">AlphaFold</a> ignore this entirely: they predict the equilibrium fold of a full-length sequence, not the path by which a ribosome gets there.' })));
 
     /* ================= quiz ================= */
     const s4 = el('section', { class: 'band', style: 'padding-top:0' });

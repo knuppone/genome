@@ -1,10 +1,37 @@
 import {
   el, fig, makeViewer, slider, segmented, toggle, button, readout, canvas2d, quiz,
-  cleanSeq, revComp, gcContent, fitView, PAL, BASE_COLOR, THREE
+  cleanSeq, revComp, gcContent, fitView, showcase, PAL, BASE_COLOR, THREE
 } from '../kit.js';
-import { buildHelix, grooveRibbons, B_DNA } from '../lib/helix.js';
+import { buildHelix, grooveRibbons, backbonePoint, basePoint, B_DNA } from '../lib/helix.js';
 
 const DEFAULT_SEQ = 'ATGGCGCATTAGCCGTTAGCATCGGATCCGTAACG';
+
+/* ---------------------------------------------------------------------------
+   Opening showcase: one stretch of B-DNA, looked at five ways.
+
+   Everything the pins point at is a position the model is actually built from —
+   backbonePoint / basePoint are the same functions buildHelix uses to place the
+   phosphates and the bases, so a pin lands on the atom it names.
+--------------------------------------------------------------------------- */
+const SC_SEQ = 'ATGGCGCATTAGCCGTTAGCATCG';      // 24 bp of idealised B-form
+const SCO = { ...B_DNA };
+const SC_N = SC_SEQ.length;
+const SC_H = (SC_N - 1) * SCO.rise;             // model height in world units
+const yOf = i => i * SCO.rise - SC_H / 2;       // local y after centring
+
+/* a camera that looks square-on at the long axis of base pair i */
+function pairCam(i, dist, azimuth = 0, lift = 0) {
+  const p1 = backbonePoint(THREE, i, 0, SCO), p2 = backbonePoint(THREE, i, 1, SCO);
+  const across = p2.clone().sub(p1).setY(0).normalize();
+  const eye = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), across)
+    .multiplyScalar(dist).applyAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(azimuth));
+  return [eye.x, yOf(i) + lift, eye.z];
+}
+/* a point on the groove ribbon of the given face, at base-pair height i */
+function groovePoint(i, face) {
+  const a = THREE.MathUtils.degToRad(i * SCO.twist + SCO.minorOffset / 2 + (face === 'major' ? 180 : 0));
+  return new THREE.Vector3(Math.cos(a) * (SCO.radius + 0.9), i * SCO.rise, Math.sin(a) * (SCO.radius + 0.9));
+}
 
 export default {
   title: 'The double helix',
@@ -12,20 +39,107 @@ export default {
   questions: ['Why two strands?', 'Why is the code written in four letters?', 'What does a protein actually touch?', 'Why does GC content change the physics?'],
 
   async render(root, ctx) {
+    /* ====================== 0. showcase: the object ======================= */
+    {
+      let hero = null, grooveHero = null;
+      const at = v => () => hero.localToWorld(v.clone());
+      const sideCam = pairCam(12, 38);
+      const grooveCam = pairCam(6, 35);
+      const outsideCam = pairCam(4, 21);
+
+      const sc = showcase(ctx, {
+        kicker: 'The object itself',
+        title: 'Twenty-four base pairs of B-DNA',
+        lede: 'One short stretch of double helix, drawn to scale: 3.4 Å of rise per base pair, about 10.5 pairs per turn, 20 Å across. Scroll to look at it five ways.',
+        viewer: {
+          camera: [sideCam[0], 0, sideCam[2]], target: [0, 0, 0],
+          minDistance: 7, maxDistance: 120,
+          dof: { aperture: 0.00026, maxblur: 0.0032 }, bloom: { strength: 0.2, threshold: 1.25 },
+          build(api) {
+            hero = buildHelix(THREE, SC_SEQ, { ...SCO, style: 'ball', detail: 'hero', labels: false });
+            api.scene.add(hero);
+            grooveHero = grooveRibbons(THREE, SC_N, { ...SCO, detail: 'hero', opacity: 0.26, ribbonRadius: 0.95 });
+            grooveHero.position.y = hero.position.y;
+            grooveHero.visible = false;
+            api.scene.add(grooveHero);
+            api.scene.fog = new THREE.FogExp2(0x070a0e, 0.009);
+            fitView(api, SC_H + 3, SCO.radius * 2.6, 1.02);
+          }
+        },
+        steps: [
+          {
+            title: 'Two chains, running opposite ways',
+            body: 'Each strand is a chain of nucleotides — phosphate, sugar, base — linked 5′ carbon to 3′ carbon, which gives it a direction. The two strands run <strong>antiparallel</strong>: one reads 5′→3′ upward, the other downward. Polymerases only ever add to a free 3′ end.',
+            camera: [sideCam[0], 0, sideCam[2]], target: [0, 0, 0],
+            pins: () => [
+              { at: at(backbonePoint(THREE, 0, 0, SCO)), label: "5′ end of this strand", detail: 'free phosphate', tone: '1' },
+              { at: at(backbonePoint(THREE, SC_N - 1, 0, SCO)), label: "3′ end of the same strand", detail: 'free hydroxyl · polymerases add here', tone: '1' },
+              { at: at(backbonePoint(THREE, 10, 1, SCO)), label: 'The partner strand', detail: 'runs the other way', tone: '3' }
+            ]
+          },
+          {
+            title: 'One pair, two or three bonds',
+            body: 'A purine always faces a pyrimidine, so every rung is the same length and the duplex stays 20 Å wide whatever the sequence. <strong>A pairs with T</strong> across two hydrogen bonds, <strong>G with C</strong> across three — enough to decide how hard a stretch is to open.',
+            camera: pairCam(12, 13, -26, 3.4), target: [0, yOf(12), 0],
+            pins: () => [
+              { at: at(basePoint(THREE, 12, 0, SCO)), label: 'Cytosine', detail: 'pyrimidine · one ring', tone: '3' },
+              { at: at(basePoint(THREE, 12, 1, SCO)), label: 'Guanine', detail: 'purine · two rings', tone: '4' },
+              { at: at(new THREE.Vector3(0, 12 * SCO.rise - 0.5, 0)), label: 'Three hydrogen bonds', detail: 'G–C; an A–T rung has two', tone: '2' }
+            ]
+          },
+          {
+            title: 'The two channels are not the same size',
+            body: 'The backbones are not diametrically opposite — the glycosidic bonds of a pair subtend about 120° on one side — so the two spiral channels are unequal: a <strong>major groove</strong> about 22 Å wide, a <strong>minor groove</strong> about 12 Å. The ribbons trace them.',
+            camera: [grooveCam[0], 18, grooveCam[2]], target: [0, 1.2, 0],
+            onEnter() { if (grooveHero) grooveHero.visible = true; },
+            onExit() { if (grooveHero) grooveHero.visible = false; },
+            pins: () => [
+              { at: at(groovePoint(16, 'major')), label: 'Major groove', detail: '~22 Å wide · base edges exposed', tone: '3' },
+              { at: at(groovePoint(7, 'minor')), label: 'Minor groove', detail: '~12 Å · mostly sugar and backbone', tone: '2' }
+            ]
+          },
+          {
+            title: 'Looked at end-on, it is a stack',
+            body: 'Down the axis the bases are a column of flat rings 3.4 Å apart — ten of them to a turn and 3.4 nm of length — with the sugars and phosphates outside. What holds the duplex shut is mostly this <strong>stacking</strong>: the bonds choose the partner, the stack pays for the stability.',
+            camera: [1.4, 26, 1.4], target: [0, 4, 0],
+            pins: () => [
+              { at: at(basePoint(THREE, 20, 0, SCO)), label: 'Bases on the inside', detail: '3.4 Å per step', tone: '4' },
+              { at: at(backbonePoint(THREE, 20, 1, SCO)), label: 'Backbone on the outside', detail: 'chemically identical everywhere', tone: '1' }
+            ]
+          },
+          {
+            title: 'Readable without being opened',
+            body: 'The outside is monotonous, so the same machinery slides along any sequence — yet the information is legible without opening anything. Each of the four possible pairs shows a different pattern of hydrogen-bond donors, acceptors and methyl groups on its <strong>major-groove edge</strong>, and a protein presses a helix in and feels it.',
+            camera: [outsideCam[0], 6, outsideCam[2]], target: [0, 4, 0],
+            onEnter() { if (grooveHero) grooveHero.visible = true; },
+            onExit() { if (grooveHero) grooveHero.visible = false; },
+            pins: () => [
+              { at: at(groovePoint(13, 'major')), label: 'What a protein touches', detail: 'the pair edges in the major groove', tone: '3' },
+              { at: at(backbonePoint(THREE, 16, 0, SCO)), label: 'What it cannot read', detail: 'the backbone carries no sequence', tone: '1' }
+            ]
+          }
+        ]
+      });
+      // the showcase's full-bleed margins at narrow widths assume it sits inside a
+      // .band, which is what supplies the page gutter it cancels
+      root.append(el('section', { class: 'band', style: 'padding-bottom:0' },
+        el('div', { class: 'wrap' }, sc.root)));
+    }
+
     /* ============================= 1. the helix ============================ */
     const s1 = el('section', { class: 'band' });
     const w1 = el('div', { class: 'wrap' });
     s1.append(w1);
     w1.append(el('div', { class: 'prose' },
-      el('h2', { text: 'A polymer with a direction' }),
-      el('p', { html: 'A DNA strand is a chain of <strong>nucleotides</strong>, each made of three parts: a phosphate group, a deoxyribose sugar, and one of four bases — adenine, thymine, cytosine, guanine. The chain is built by linking the 5′ carbon of one sugar to the 3′ carbon of the next through a phosphate. That asymmetry gives every strand a <strong>direction</strong>: one end has a free 5′ phosphate, the other a free 3′ hydroxyl. Polymerases only ever add to the 3′ end, which is why replication and transcription are described as running 5′→3′, and why the two strands of a duplex run <strong>antiparallel</strong>.' }),
-      el('p', { html: 'The two strands are held together by hydrogen bonds between bases: <strong>A pairs with T</strong> using two bonds, <strong>G pairs with C</strong> using three. Purines (A, G — two rings) always pair with pyrimidines (T, C — one ring), which keeps the duplex a constant 20 Å wide no matter the sequence. That uniformity is the whole trick: the outside of the molecule is chemically monotonous, so the same machinery can slide along any sequence, while the information sits on the inside, readable through the grooves.' })));
+      el('h2', { text: 'The same object, under your control' }),
+      el('p', { html: 'That was one fixed stretch of idealised B-form. Put your own sequence into the same model below, and swap the helical form — B is not the only one.' })));
 
     const f1 = fig({
       title: 'Build a duplex from your own sequence',
       hint: 'drag to orbit · scroll to zoom · hover a base',
-      legend: [[PAL.A, 'A'], [PAL.T, 'T'], [PAL.C, 'C'], [PAL.G, 'G'], ['#cfe6ff', 'hydrogen bonds'], ['#2ee6c2', 'backbone 5′→3′'], ['#7aa2ff', 'major groove (with Grooves on)'], ['#ff4fa3', 'minor groove']],
-      note: 'Geometry is to scale for B-form DNA: 3.4 Å rise per base pair, ~10.5 bp per turn, 20 Å diameter. Sugars and phosphates are drawn as a smooth tube rather than individual atoms, and bases as single spheres sized for purine versus pyrimidine.'
+      aspect: '4/3',
+      legend: [[PAL.A, 'A'], [PAL.T, 'T'], [PAL.C, 'C'], [PAL.G, 'G'], ['#e3f1ff', 'hydrogen bonds'], ['#2ee6c2', 'backbone 5′→3′'], ['#7aa2ff', 'major groove (with Grooves on)'], ['#ff4fa3', 'minor groove']],
+      note: 'Geometry is to scale for B-form DNA: 3.4 Å rise per base pair, ~10.5 bp per turn, 20 Å diameter. Sugars and phosphates are drawn as a smooth tube rather than individual atoms, and bases as single spheres sized for purine versus pyrimidine. The two or three hydrogen bonds of a pair are drawn as evenly spaced rods between those sphere surfaces, which is their count but not their true atomic geometry.'
     });
     w1.append(f1.root);
 
@@ -60,10 +174,10 @@ export default {
       if (helix) { api.scene.remove(helix); disposeTree(helix); }
       if (grooveG) { api.scene.remove(grooveG); disposeTree(grooveG); grooveG = null; }
       const o = FORMS[form];
-      helix = buildHelix(THREE, seq, { ...o, style, labels: true });
+      helix = buildHelix(THREE, seq, { ...o, style, labels: true, detail: seq.length > 90 ? 'low' : 'std' });
       api.scene.add(helix);
       if (grooves) { grooveG = grooveRibbons(THREE, seq.length, o); grooveG.position.y = helix.position.y; api.scene.add(grooveG); }
-      fitView(api, seq.length * o.rise + 3, o.radius * 2.6);
+      fitView(api, seq.length * o.rise + 3.4, o.radius * 2.6, 1.03);
       stats();
     }
     function disposeTree(g) {
@@ -113,9 +227,8 @@ export default {
     seqInput.addEventListener('input', refreshComp);
 
     w1.append(el('div', { class: 'prose' },
-      el('h3', { text: 'The grooves are where the reading happens' }),
-      el('p', { html: 'Because the two backbones are not diametrically opposite — the two glycosidic bonds of a base pair subtend about 120° on the minor-groove side — the duplex has an unequal pair of spiral channels. The <strong>major groove</strong> is ~22 Å wide and the <strong>minor groove</strong> ~12 Å. Turn on <em>Grooves</em> above and orbit: the wide face exposes the edge of each base pair, and those edges carry a distinct pattern of hydrogen-bond donors, acceptors and methyl groups for each of the four possible pairs (A–T, T–A, G–C, C–G).' }),
-      el('p', { html: 'This is the physical basis of sequence recognition. A transcription factor does not "read letters"; it presses an α-helix into the major groove and tests whether the chemical pattern there matches its own surface. That is why binding is probabilistic and fuzzy — a near-match still fits, just more weakly — and why we describe binding sites as <em>motifs</em> with per-position probabilities rather than exact strings. You will meet that idea again as the first layer of every sequence model in Track&nbsp;4.' })));
+      el('h3', { text: 'From groove to motif' }),
+      el('p', { html: 'The chemical pattern on those major-groove edges is the physical basis of sequence recognition. A transcription factor does not "read letters"; it presses an α-helix into the major groove and tests whether the chemical pattern there matches its own surface. That is why binding is probabilistic and fuzzy — a near-match still fits, just more weakly — and why we describe binding sites as <em>motifs</em> with per-position probabilities rather than exact strings. You will meet that idea again as the first layer of every sequence model in Track&nbsp;4.' })));
 
     /* ========================= 2. base pair chemistry ====================== */
     const s2 = el('section', { class: 'band', style: 'padding-top:0' });
@@ -136,18 +249,20 @@ export default {
     }));
 
     function drawPair(c, w, h, kind) {
-      const cx = w / 2, cy = h / 2, R = Math.min(w / 7.5, h / 3.4);
+      // the drawing reaches about 5.2 R sideways (the sugar–phosphate captions) and
+      // 3.3 R vertically (the groove caption above, the bond count below)
+      const cx = w / 2, cy = h / 2, R = Math.min(w / 10.6, h / 6.8);
       c.lineWidth = Math.max(1.6, R * 0.09);
       c.font = `600 ${Math.max(11, R * 0.44)}px Inter, sans-serif`;
       c.textAlign = 'center'; c.textBaseline = 'middle';
       const purine = kind === 'AT' ? 'A' : 'G', pyr = kind === 'AT' ? 'T' : 'C';
       const nh = kind === 'AT' ? 2 : 3;
       // purine (two fused rings) on the left
+      ring(c, cx - R * 3.9, cy, R * 0.78, 5, BASE_COLOR[purine]);
       ring(c, cx - R * 2.5, cy, R, 6, BASE_COLOR[purine]);
-      ring(c, cx - R * 3.6, cy, R * 0.8, 5, BASE_COLOR[purine]);
       // pyrimidine on the right
       ring(c, cx + R * 2.5, cy, R, 6, BASE_COLOR[pyr]);
-      c.fillStyle = BASE_COLOR[purine]; c.fillText(purine, cx - R * 2.9, cy);
+      c.fillStyle = BASE_COLOR[purine]; c.fillText(purine, cx - R * 2.4, cy);
       c.fillStyle = BASE_COLOR[pyr]; c.fillText(pyr, cx + R * 2.5, cy);
       // hydrogen bonds
       c.setLineDash([R * 0.18, R * 0.16]);
@@ -174,7 +289,12 @@ export default {
       c.fillText(`${nh} hydrogen bonds · ${kind === 'AT' ? 'opens more easily' : 'holds tighter'}`, cx, cy + R * 2.9);
     }
     function ring(c, x, y, r, n, color) {
-      c.strokeStyle = color; c.fillStyle = color + '22';
+      c.strokeStyle = color;
+      // a soft bloom around the stroke, so the rings read as lit rather than plotted
+      const g = c.createRadialGradient(x - r * 0.3, y - r * 0.4, r * 0.1, x, y, r * 1.15);
+      g.addColorStop(0, color + '3a'); g.addColorStop(1, color + '12');
+      c.fillStyle = g;
+      c.shadowColor = color + '66'; c.shadowBlur = r * 0.5;
       c.beginPath();
       for (let i = 0; i < n; i++) {
         const a = -Math.PI / 2 + i * 2 * Math.PI / n;
@@ -182,6 +302,7 @@ export default {
         i ? c.lineTo(px, py) : c.moveTo(px, py);
       }
       c.closePath(); c.fill(); c.stroke();
+      c.shadowBlur = 0;
     }
 
     w2.append(el('div', { class: 'prose' },
@@ -244,7 +365,6 @@ export default {
     w3.append(el('div', { class: 'prose' },
       el('h2', { text: 'The numbers worth memorising' })),
       el('div', { class: 'grid', style: 'margin:18px 0 10px' },
-        card('3.4 Å', 'rise per base pair', 'Ten base pairs is almost exactly one turn and 3.4 nm of length. Multiply by your sequence length for a quick size estimate.'),
         card('3.1 Gb', 'human haploid genome', 'About 2 m of DNA per diploid cell, in 23 chromosome pairs. The T2T-CHM13 assembly closed the last gaps of a haploid genome in 2022, with chromosome Y following in 2023.'),
         card('~20 000', 'protein-coding genes', 'Only ~1.5% of the genome codes for protein. Most of the rest is regulatory, structural, repetitive or not yet understood.'),
         card('50 nm', 'persistence length', 'Below ~150 bp DNA behaves like a stiff rod; above it, like a flexible polymer. This sets the energy cost of every loop and nucleosome.')),

@@ -8,6 +8,78 @@ import { buildHelix, B_DNA } from '../lib/helix.js';
 const LOCUS =
   'GCGCTATAAA' + 'AGGCGCCAAT' + 'CAGCGATGGC' + 'GAAGCTTCAG' + 'GTACGCATTG' +
   'CCTGAGGTCA' + 'ACGTTCCGAT' + 'GCATTGCAGC' + 'TTGAACCGTA' + 'GCCTTAGGAC' + 'ATCGTTACGG';
+/* A closed irregular surface — one sphere displaced by a few angular gaussians.
+   A protein drawn as a ball is the clearest sign of an untouched primitive, and a
+   translucent ball shows its own far side, which reads as glass rather than enzyme. */
+function blobGeometry(THREE, radius, bumps = [], squash = [1, 1, 1], seg = 48) {
+  const geo = new THREE.SphereGeometry(radius, seg, Math.round(seg * 0.7));
+  const pos = geo.attributes.position;
+  const v = new THREE.Vector3(), n = new THREE.Vector3();
+  const bs = bumps.map(b => ({ dir: new THREE.Vector3(...b.dir).normalize(), amp: b.amp, s: b.s }));
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    n.copy(v).normalize();
+    let f = 1;
+    for (const b of bs) { const d = n.angleTo(b.dir); f += b.amp * Math.exp(-(d * d) / (2 * b.s * b.s)); }
+    v.multiplyScalar(f);
+    pos.setXYZ(i, v.x * squash[0], v.y * squash[1], v.z * squash[2]);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+const wet = (color, o = {}) => mat(color, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.6, ...o });
+
+/* the bounding box of what is actually visible — Box3.setFromObject counts hidden
+   children too, and this figure hides most of its contents on the early steps */
+function visibleBox(THREE, obj) {
+  const box = new THREE.Box3(), tmp = new THREE.Box3();
+  /* ancestors too: at build time the parent group's rotation has not been baked
+     into a world matrix yet, and the box comes back unrotated */
+  obj.updateWorldMatrix(true, true);
+  (function walk(o) {
+    if (o.visible === false) return;
+    if (o.geometry) {
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      tmp.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+      box.union(tmp);
+    }
+    o.children.forEach(walk);
+  })(obj);
+  return box;
+}
+
+/* Fill the frame with a box, solving for the distance by projection rather than
+   guessing from its size: perspective makes the near end of a long object much
+   bigger than the far one, which is what left these figures at about 60% height. */
+function fitBox(api, box, pad = 1.04) {
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3());
+  const cam = api.camera;
+  const r = api.mount.getBoundingClientRect();
+  if (r.width && r.height) { cam.aspect = r.width / r.height; cam.updateProjectionMatrix(); }
+  const corners = [];
+  for (const x of [box.min.x, box.max.x])
+    for (const y of [box.min.y, box.max.y])
+      for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z));
+  let d = Math.max(1e-3, box.getSize(new THREE.Vector3()).length());
+  const probe = new THREE.Vector3();
+  for (let it = 0; it < 40; it++) {
+    cam.position.set(c.x, c.y, c.z + d);
+    cam.lookAt(c);
+    cam.updateMatrixWorld(true);
+    let m = 0;
+    for (const q of corners) m = Math.max(m, Math.abs(probe.copy(q).project(cam).x), Math.abs(probe.y));
+    if (!isFinite(m) || m <= 0) break;
+    if (Math.abs(m - 1) < 0.004) break;
+    d *= 1 + (m - 1) * 0.85;
+  }
+  cam.position.set(c.x, c.y, c.z + d * pad);
+  cam.lookAt(c);
+  api.controls.target.copy(c);
+  api.controls.update();
+  api.setHome();
+}
+
 const TSS = 25;
 const PAUSE_OFFSET = 40;      // promoter-proximal pause, +40 from the TSS
 const ELONG_RATE = 33;        // nt/s in vivo ≈ 2 kb/min — used for the model clock
@@ -45,12 +117,17 @@ export default {
 
     const v1 = makeViewer(ctx, f1.stage, {
       camera: [0, 0, 150], minDistance: 20, maxDistance: 420, noPan: false,
+      /* the default exposure pushes the helix over the bloom threshold and the whole
+         duplex haloes; this keeps the highlight on the forms instead */
+      exposure: 1.2, bloom: { strength: 0.13, threshold: 1.9 },
       build(api) {
         const rootG = new THREE.Group();
         rootG.rotation.z = -Math.PI / 2;            // lay the helix along world X
         api.scene.add(rootG);
 
-        helix = buildHelix(THREE, LOCUS, { style: 'ball' });
+        /* 110 bp is a lot of geometry for one figure, and at this zoom the low
+           detail preset is indistinguishable from the standard one */
+        helix = buildHelix(THREE, LOCUS, { style: 'ball', detail: 'low' });
         rootG.add(helix);
 
         // markers on the locus
@@ -65,22 +142,28 @@ export default {
 
         // polymerase
         pol = new THREE.Group();
-        const body = new THREE.Mesh(new THREE.SphereGeometry(7.2, 28, 20),
-          mat(0x7aa2ff, { transparent: true, opacity: 0.26, rough: 0.2, metal: 0.1 }));
-        body.scale.set(1.0, 1.25, 1.08);
-        const shell = new THREE.Mesh(new THREE.SphereGeometry(7.2, 24, 16),
-          new THREE.MeshBasicMaterial({ color: 0x7aa2ff, wireframe: true, transparent: true, opacity: 0.08 }));
-        shell.scale.copy(body.scale);
-        activeGlow = new THREE.Mesh(new THREE.SphereGeometry(1.1, 14, 12), mat(PAL.accent2, { emissive: 0xff4fa3, emissiveIntensity: 1.2 }));
+        /* the enzyme as a moulded, lobed surface with a clamp and a cleft, still
+           translucent so the DNA running through it stays readable */
+        const body = new THREE.Mesh(blobGeometry(THREE, 7.2, [
+          { dir: [0, 1, 0.25], amp: 0.2, s: 0.4 },          // the clamp
+          { dir: [-0.6, 0.3, -0.8], amp: 0.16, s: 0.45 },
+          { dir: [0.9, -0.3, 0.4], amp: 0.14, s: 0.4 },
+          { dir: [0, 0, 1], amp: -0.14, s: 0.32 }           // the cleft, facing the reader
+        ], [1.0, 1.25, 1.08], 36),
+          mat(0x7aa2ff, { transparent: true, opacity: 0.34, rough: 0.22, metal: 0.08, env: 1.4 }));
+        activeGlow = new THREE.Mesh(new THREE.SphereGeometry(1.2, 18, 14), mat(PAL.accent2, { emissive: 0xff4fa3, emissiveIntensity: 1.2 }));
         activeGlow.position.set(0, 0, 2.2);
         const tag = label('RNA Pol II', { color: PAL.accent3, size: 3.4 });
         tag.position.set(-11.5, 0, 0);
-        pol.add(body, shell, activeGlow, tag);
+        pol.add(body, activeGlow, tag);
         helix.add(pol);
 
         // nascent RNA: a reused pool of spheres
-        const rnaGeo = new THREE.SphereGeometry(0.78, 12, 9);
-        const rnaMat = { A: mat(PAL.A), C: mat(PAL.C), G: mat(PAL.G), U: mat(PAL.U) };
+        const rnaGeo = new THREE.SphereGeometry(0.98, 13, 10);
+        const rnaMat = {
+          A: wet(PAL.A, { clearcoat: 0.7 }), C: wet(PAL.C, { clearcoat: 0.7 }),
+          G: wet(PAL.G, { clearcoat: 0.7 }), U: wet(PAL.U, { clearcoat: 0.7 })
+        };
         for (let j = 0; j < 60; j++) {
           const m = new THREE.Mesh(rnaGeo, rnaMat.U);
           m.visible = false;
@@ -215,7 +298,7 @@ export default {
     const picGroups = {};
 
     makeViewer(ctx, f2.stage, {
-      camera: [0, 0, 120], autoRotateSpeed: 0.3,
+      camera: [0, 0, 120], autoRotateSpeed: 0.3, exposure: 1.2, bloom: { strength: 0.13, threshold: 1.9 },
       build(api) {
         const rootG = new THREE.Group();
         rootG.rotation.z = -Math.PI / 2;
@@ -224,9 +307,20 @@ export default {
         rootG.add(dna);
         const at = bp => bp * B_DNA.rise;
 
+        /* irregular closed surfaces, so a complex of them does not read as a pile
+           of billiard balls — the small ones stay spherical, they are phosphates */
+        const bumpSets = [
+          [{ dir: [0.2, 1, 0.3], amp: 0.18, s: 0.45 }, { dir: [-0.9, -0.2, 0.4], amp: 0.14, s: 0.4 }],
+          [{ dir: [-0.4, 0.9, -0.3], amp: 0.2, s: 0.4 }, { dir: [0.8, -0.4, 0.5], amp: 0.15, s: 0.45 }],
+          [{ dir: [0.7, 0.6, 0.4], amp: 0.17, s: 0.42 }, { dir: [-0.5, -0.8, -0.3], amp: 0.13, s: 0.42 }]
+        ];
+        let blobN = 0;
         const blob = (r, color, opacity, scale) => {
-          const m = new THREE.Mesh(new THREE.SphereGeometry(r, 22, 16),
-            mat(color, { transparent: opacity < 1, opacity, rough: 0.3 }));
+          const geo = r < 1.2
+            ? new THREE.SphereGeometry(r, 18, 14)
+            : blobGeometry(THREE, r, bumpSets[blobN++ % bumpSets.length], [1, 1, 1], 36);
+          const m = new THREE.Mesh(geo,
+            wet(color, { transparent: opacity < 1, opacity, rough: 0.26, clearcoat: 0.7 }));
           if (scale) m.scale.set(...scale);
           return m;
         };
@@ -278,9 +372,10 @@ export default {
         g4.add(tag('CTD phosphorylated', '#ffd34d', 22, -23));
 
         picGroups.g1 = g1; picGroups.g2 = g2; picGroups.g3 = g3; picGroups.g4 = g4;
+        picGroups.root = dna;
+        picGroups.api = api;
         dna.add(g1, g2, g3, g4);   // children of the centred helix group
         applyStep();
-        fitView(api, 62, 70 * B_DNA.rise + 20, 1.03);
       }
     });
 
@@ -290,6 +385,9 @@ export default {
       picGroups.g2.visible = stepIx >= 2;
       picGroups.g3.visible = stepIx >= 3;
       picGroups.g4.visible = stepIx >= 4;
+      /* refit on every step: the first step is a bare duplex and the last is a
+         complex three times as tall, so one fixed framing leaves most of them small */
+      if (picGroups.api) fitBox(picGroups.api, visibleBox(THREE, picGroups.root), 1.03);
       out2.set(`${stepIx + 1}/5  ${STEPS[stepIx][0]}`);
       stepText.textContent = STEPS[stepIx][1];
     }

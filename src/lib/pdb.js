@@ -109,6 +109,74 @@ export function radiusOf(res, center) {
   return res.reduce((m, r) => Math.max(m, r.atoms.CA.distanceTo(center)), 0);
 }
 
+/* ---------- framing ----------
+   fitView() in kit.js fits a sphere of a stated size, which leaves a globular
+   molecule at roughly 60% of the frame: its extent along the screen axes is well
+   short of its largest radius, and the padding is applied to the radius as well.
+   fitObject() measures the object that is actually on screen — sampled surface
+   vertices, and one bounding sphere per instance of an InstancedMesh — and solves
+   for the distance at which the outermost of them lands exactly on the frame edge,
+   taking each point's own depth into account. Added for the structure chapters;
+   nothing that already called fitView has to change. */
+function sampleWorldPoints(obj, stride = 11) {
+  const out = [];
+  obj.updateWorldMatrix(true, true);
+  const p = new THREE.Vector3(), m = new THREE.Matrix4(), sc = new THREE.Vector3();
+  obj.traverse(o => {
+    if (o.visible === false) return;
+    // A sprite carries no usable position attribute, but it occupies real screen space:
+    // treat it as a point with half its world-space scale as a radius. Figures put their
+    // outermost labels at the extremes, so leaving sprites out gets them framed off-edge.
+    if (o.isSprite) {
+      o.getWorldScale(sc);
+      out.push({ p: o.getWorldPosition(new THREE.Vector3()), r: Math.max(sc.x, sc.y) * 0.5 });
+      return;
+    }
+    if (!o.isMesh && !o.isLine && !o.isPoints) return;
+    const geo = o.geometry;
+    const pos = geo && geo.attributes && geo.attributes.position;
+    if (!pos) return;
+    if (o.isInstancedMesh) {
+      if (!geo.boundingSphere) geo.computeBoundingSphere();
+      const r0 = geo.boundingSphere ? geo.boundingSphere.radius : 1;
+      for (let i = 0; i < o.count; i++) {
+        o.getMatrixAt(i, m);
+        m.premultiply(o.matrixWorld);
+        sc.setFromMatrixScale(m);
+        out.push({ p: p.setFromMatrixPosition(m).clone(), r: r0 * Math.max(sc.x, sc.y, sc.z) });
+      }
+      return;
+    }
+    for (let i = 0; i < pos.count; i += stride) {
+      out.push({ p: p.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).clone(), r: 0 });
+    }
+  });
+  return out;
+}
+
+export function fitObject(api, obj, pad = 1.04) {
+  const pts = sampleWorldPoints(obj);
+  if (!pts.length) return;
+  const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
+  const hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+  for (const { p, r } of pts) {
+    lo.set(Math.min(lo.x, p.x - r), Math.min(lo.y, p.y - r), Math.min(lo.z, p.z - r));
+    hi.set(Math.max(hi.x, p.x + r), Math.max(hi.y, p.y + r), Math.max(hi.z, p.z + r));
+  }
+  const c = lo.clone().add(hi).multiplyScalar(0.5);
+  const t = Math.tan(THREE.MathUtils.degToRad(api.camera.fov) / 2);
+  const tw = t * Math.max(0.4, api.camera.aspect || 1);
+  let d = 0;
+  for (const { p, r } of pts) {
+    const qx = Math.abs(p.x - c.x) + r, qy = Math.abs(p.y - c.y) + r, qz = p.z - c.z + r;
+    d = Math.max(d, qy / t + qz, qx / tw + qz);
+  }
+  api.camera.position.set(c.x, c.y, c.z + d * pad);
+  api.controls.target.copy(c);
+  api.controls.update();
+  api.setHome();
+}
+
 /* ---------- colouring ---------- */
 export const COLOR_MODES = {
   chain: (r, i, n, chainIdx) => new THREE.Color(['#2ee6c2', '#ff4fa3', '#7aa2ff', '#ffb02e'][chainIdx % 4]),
@@ -127,9 +195,45 @@ export const COLOR_MODES = {
 };
 
 /* ---------- cartoon ribbon ----------
-   Builds a quad-strip ribbon along the CA trace with per-residue width and colour.
-   Widths: helix 2.0 Å, strand 2.4 Å (tapering into an arrow), coil 0.55 Å. */
-export function ribbon(res, { colorFn, samplesPerRes = 8, thickness = 0.45, scale = 1 } = {}) {
+   A swept solid, not a quad strip. One superelliptical cross-section is carried along
+   the smoothed Cα spline: wide and flat through helices and strands, round and narrow
+   through coil, so a loop reads as a tube and a helix as a thick ribbon with chamfered
+   edges. Normals come from the analytic surface gradient rather than from face
+   averaging, which is what keeps the long edges crisp while the corners stay smooth,
+   and both ends are closed with a dome so no open section is ever visible.
+
+   Cross-section geometry (half-sizes, Å):
+     helix   width 1.15, thickness ½·`thickness`
+     strand  width 1.25, widening to 2.4× at the arrowhead and tapering to a point
+     coil    a round tube of radius 0.38
+*/
+const SS_W = { H: 1.15, E: 1.25, C: 0.38 };
+/* squareness of the cross-section: 2 is a circle, higher is a rounded rectangle */
+const SS_SQ = { H: 4.5, E: 5.0, C: 2.0 };
+
+/* one closed superellipse: |x/w|^q + |y/t|^q = 1, with the exact surface normal */
+function sectionRing(segs, q) {
+  const ring = [];
+  for (let k = 0; k < segs; k++) {
+    const th = (k / segs) * Math.PI * 2;
+    const c = Math.cos(th), s = Math.sin(th);
+    const e = 2 / q;
+    const px = Math.sign(c) * Math.pow(Math.abs(c), e);
+    const py = Math.sign(s) * Math.pow(Math.abs(s), e);
+    ring.push({ px, py, q });
+  }
+  return ring;
+}
+const ringCache = new Map();
+function ringFor(segs, q) {
+  const key = segs + ':' + q.toFixed(2);
+  if (!ringCache.has(key)) ringCache.set(key, sectionRing(segs, q));
+  return ringCache.get(key);
+}
+
+export function ribbon(res, {
+  colorFn, samplesPerRes = 8, thickness = 0.72, scale = 1, profileSegments = 16
+} = {}) {
   const n = res.length;
   if (n < 4) return new THREE.Group();
   const P = res.map(r => r.atoms.CA.clone());
@@ -146,22 +250,43 @@ export function ribbon(res, { colorFn, samplesPerRes = 8, thickness = 0.45, scal
   }
   const curveP = new THREE.CatmullRomCurve3(P);
   const total = (n - 1) * samplesPerRes;
-  const verts = [], cols = [], idx = [], norms = [];
-  const col = new THREE.Color();
-  const widthAt = i => {
-    const r = res[Math.min(n - 1, Math.max(0, Math.round(i)))];
-    if (r.ss === 'H') return 2.0;
-    if (r.ss === 'E') {
-      // arrowhead: widen then taper over the last residue of the strand
-      const after = res[Math.round(i) + 1];
-      if (!after || after.ss !== 'E') {
-        const f = Math.round(i) + 1 - i;
-        return 0.4 + 3.2 * f;
-      }
-      return 2.4;
+
+  /* arrowheads: one per strand run, placed in fractional-residue space so the flare
+     and the taper land in the same place whatever the sampling rate */
+  const arrows = [];
+  for (let i = 0; i < n; i++) {
+    if (res[i].ss !== 'E') continue;
+    if (res[i + 1] && res[i + 1].ss === 'E') continue;
+    const end = Math.min(n - 1, i + 0.35);
+    arrows.push({ start: Math.max(0, end - 1.45), end });
+  }
+
+  const halfTh = thickness * 0.5;
+  /* half-width, half-thickness and squareness at a fractional residue index */
+  function sectionAt(x) {
+    const i0 = Math.max(0, Math.min(n - 1, Math.floor(x)));
+    const i1 = Math.min(n - 1, i0 + 1);
+    const f = Math.max(0, Math.min(1, x - i0));
+    const a = res[i0].ss, b = res[i1].ss;
+    let w = SS_W[a] * (1 - f) + SS_W[b] * f;
+    const q = SS_SQ[a] * (1 - f) + SS_SQ[b] * f;
+    // coil is a round tube: thickness follows width so the section stays circular
+    const tA = a === 'C' ? SS_W.C : halfTh, tB = b === 'C' ? SS_W.C : halfTh;
+    const t = tA * (1 - f) + tB * f;
+    for (const ar of arrows) {
+      if (x < ar.start || x > ar.end) continue;
+      const g = (x - ar.start) / (ar.end - ar.start);
+      // flare over the first quarter, then a straight taper to a point
+      w = g < 0.25
+        ? SS_W.E * (1 + 5.6 * g)
+        : SS_W.E * (2.4 - 2.28 * (g - 0.25) / 0.75);
     }
-    return 0.55;
-  };
+    return { w: Math.max(0.05, w), t, q };
+  }
+
+  /* every ring of the sweep, including the two end domes */
+  const rings = [];
+  const col = new THREE.Color();
   for (let s = 0; s <= total; s++) {
     const u = s / total;
     const fi = u * (n - 1);
@@ -172,55 +297,124 @@ export function ribbon(res, { colorFn, samplesPerRes = 8, thickness = 0.45, scal
     const nrm = nA.clone().lerp(nB, f).normalize();
     nrm.sub(tan.clone().multiplyScalar(nrm.dot(tan))).normalize();
     const bin = new THREE.Vector3().crossVectors(tan, nrm).normalize();
-    const w = (widthAt(fi) * (1 - f) + widthAt(Math.min(n - 1, i0 + 1)) * f) * 0.5 * scale;
-    const th = thickness * 0.5 * scale * (res[i0].ss === 'C' ? 0.75 : 1);
-    const c = colorFn ? colorFn(res[i0], i0, n) : col.set('#2ee6c2');
-    // 4 corners: ±binormal*w ±normal*th
-    const pts = [
-      pos.clone().addScaledVector(bin, w).addScaledVector(nrm, th),
-      pos.clone().addScaledVector(bin, -w).addScaledVector(nrm, th),
-      pos.clone().addScaledVector(bin, -w).addScaledVector(nrm, -th),
-      pos.clone().addScaledVector(bin, w).addScaledVector(nrm, -th)
-    ];
-    for (const p of pts) {
-      verts.push(p.x, p.y, p.z);
-      cols.push(c.r, c.g, c.b);
-      norms.push(0, 0, 0);
+    const sec = sectionAt(fi);
+    const c = (colorFn ? colorFn(res[i0], i0, n) : col.set('#2ee6c2')).clone();
+    rings.push({ pos, tan, nrm, bin, w: sec.w * scale, t: sec.t * scale, q: sec.q, c, k: 1, off: 0 });
+  }
+  // domes: three shrinking rings plus an apex at each end
+  const CAP = 3;
+  const capsAt = (ring, dir) => {
+    const out = [];
+    for (let j = 1; j <= CAP; j++) {
+      const a = (j / (CAP + 1)) * Math.PI / 2;
+      out.push({
+        ...ring, c: ring.c,
+        pos: ring.pos.clone().addScaledVector(ring.tan, dir * Math.sin(a) * ring.t),
+        k: Math.cos(a), off: dir * Math.sin(a)
+      });
+    }
+    return out;
+  };
+  const head = capsAt(rings[0], -1).reverse();
+  const tail = capsAt(rings[rings.length - 1], 1);
+  const apexA = rings[0].pos.clone().addScaledVector(rings[0].tan, -rings[0].t);
+  const apexB = rings[rings.length - 1].pos.clone()
+    .addScaledVector(rings[rings.length - 1].tan, rings[rings.length - 1].t);
+  const apexAC = rings[0].c, apexBC = rings[rings.length - 1].c;
+  const all = [...head, ...rings, ...tail];
+
+  const PS = profileSegments;
+  const verts = new Float32Array((all.length * PS + 2) * 3);
+  const norms = new Float32Array((all.length * PS + 2) * 3);
+  const cols = new Float32Array((all.length * PS + 2) * 3);
+  const idx = [];
+  const nv = new THREE.Vector3();
+  all.forEach((r, s) => {
+    const prof = ringFor(PS, r.q);
+    for (let k = 0; k < PS; k++) {
+      const p = prof[k];
+      const a = r.w * p.px * r.k, b = r.t * p.py * r.k;
+      const o = (s * PS + k) * 3;
+      verts[o] = r.pos.x + r.bin.x * a + r.nrm.x * b;
+      verts[o + 1] = r.pos.y + r.bin.y * a + r.nrm.y * b;
+      verts[o + 2] = r.pos.z + r.bin.z * a + r.nrm.z * b;
+      // gradient of the implicit superellipse, carried into the frame
+      const gx = Math.sign(p.px) * Math.pow(Math.abs(p.px), r.q - 1) / r.w;
+      const gy = Math.sign(p.py) * Math.pow(Math.abs(p.py), r.q - 1) / r.t;
+      nv.set(0, 0, 0)
+        .addScaledVector(r.bin, gx).addScaledVector(r.nrm, gy)
+        .multiplyScalar(r.k).addScaledVector(r.tan, r.off * (Math.abs(gx) + Math.abs(gy)));
+      nv.normalize();
+      norms[o] = nv.x; norms[o + 1] = nv.y; norms[o + 2] = nv.z;
+      cols[o] = r.c.r; cols[o + 1] = r.c.g; cols[o + 2] = r.c.b;
     }
     if (s > 0) {
-      const a = (s - 1) * 4, b = s * 4;
-      for (let k = 0; k < 4; k++) {
-        const k2 = (k + 1) % 4;
-        idx.push(a + k, b + k, b + k2, a + k, b + k2, a + k2);
+      const a0 = (s - 1) * PS, b0 = s * PS;
+      for (let k = 0; k < PS; k++) {
+        const k2 = (k + 1) % PS;
+        idx.push(a0 + k, b0 + k, b0 + k2, a0 + k, b0 + k2, a0 + k2);
       }
     }
+  });
+  // apex vertices close the two domes
+  const iA = all.length * PS, iB = iA + 1;
+  const setV = (i, p, nrm2, c) => {
+    verts[i * 3] = p.x; verts[i * 3 + 1] = p.y; verts[i * 3 + 2] = p.z;
+    norms[i * 3] = nrm2.x; norms[i * 3 + 1] = nrm2.y; norms[i * 3 + 2] = nrm2.z;
+    cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b;
+  };
+  setV(iA, apexA, rings[0].tan.clone().negate(), apexAC);
+  setV(iB, apexB, rings[rings.length - 1].tan.clone(), apexBC);
+  for (let k = 0; k < PS; k++) {
+    const k2 = (k + 1) % PS;
+    idx.push(iA, k, k2);
+    const last = (all.length - 1) * PS;
+    idx.push(iB, last + k2, last + k);
   }
+
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(norms, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   geo.setIndex(idx);
-  geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.42, metalness: 0.12, side: THREE.DoubleSide,
-    flatShading: false
+  geo.computeBoundingSphere();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({
+    vertexColors: true, roughness: 0.33, metalness: 0.04,
+    clearcoat: 0.55, clearcoatRoughness: 0.3, envMapIntensity: 1.2,
+    // the sweep is a closed solid, so back faces are never wanted: culling them
+    // halves the rasterised fragments, which matters on a software renderer
+    side: THREE.FrontSide, flatShading: false
   }));
   mesh.userData.kind = 'ribbon';
   return mesh;
 }
 
-/* CA trace as a thin tube — cheap, good for big structures */
+/* CA trace as a tube — cheap, good for big structures. Capsules rather than cylinders,
+   so every segment joins its neighbour with a rounded shoulder and the two ends of the
+   chain are domed instead of showing an open section. */
 export function trace(res, { colorFn, radius = 0.32, scale = 1 } = {}) {
   const g = new THREE.Group();
+  const mats = new Map();
+  const up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < res.length - 1; i++) {
     const a = res[i].atoms.CA.clone().multiplyScalar(scale);
     const b = res[i + 1].atoms.CA.clone().multiplyScalar(scale);
     if (a.distanceTo(b) > 5 * scale) continue; // chain break
     const dir = new THREE.Vector3().subVectors(b, a);
+    const c = colorFn ? colorFn(res[i], i, res.length) : 0x2ee6c2;
+    const key = (c && c.getHexString) ? c.getHexString() : String(c);
+    let matl = mats.get(key);
+    if (!matl) {
+      matl = new THREE.MeshPhysicalMaterial({
+        color: c, roughness: 0.34, metalness: 0.04, clearcoat: 0.5,
+        clearcoatRoughness: 0.3, envMapIntensity: 1.2
+      });
+      mats.set(key, matl);
+    }
     const m = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius, radius, dir.length(), 6, 1),
-      new THREE.MeshStandardMaterial({ color: colorFn ? colorFn(res[i], i, res.length) : 0x2ee6c2, roughness: 0.4 }));
+      new THREE.CapsuleGeometry(radius * scale, dir.length(), 4, 12), matl);
     m.position.copy(a).add(b).multiplyScalar(0.5);
-    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    m.quaternion.setFromUnitVectors(up, dir.normalize());
     m.userData.res = res[i];
     g.add(m);
   }
@@ -288,14 +482,54 @@ export function naRadiusOf(res, center) {
   }, 0);
 }
 
-/* cartoon for RNA/DNA: a tube through the sugar-phosphate backbone plus a flat slab per base.
-   colorFn(r, i, n) overrides the per-base palette. */
-export function nucleicCartoon(res, { colorFn, radius = 0.6, scale = 1, bases = true, slabWidth = 2.6 } = {}) {
+/* A rounded slab, one unit in every axis, for the bases: a bare BoxGeometry catches
+   no light along its edges under the studio probe and reads as a flat card. The
+   extrusion is normalised to a unit cube so a caller's scale() means what it says.
+   One per call, never shared: callers dispose the geometries they are handed. */
+function roundedSlabGeometry(curveSegments = 5) {
+  const r = 0.26, w = 0.5 - r;
+  const sh = new THREE.Shape();
+  sh.moveTo(-w - r, -w);
+  sh.lineTo(w, -w - r); sh.absarc(w, -w, r, -Math.PI / 2, 0, false);
+  sh.lineTo(w + r, w); sh.absarc(w, w, r, 0, Math.PI / 2, false);
+  sh.lineTo(-w, w + r); sh.absarc(-w, w, r, Math.PI / 2, Math.PI, false);
+  sh.lineTo(-w - r, -w); sh.absarc(-w, -w, r, Math.PI, Math.PI * 1.5, false);
+  const geo = new THREE.ExtrudeGeometry(sh, {
+    depth: 0.6, bevelEnabled: true, bevelThickness: 0.16, bevelSize: 0.13,
+    bevelSegments: 3, curveSegments
+  });
+  geo.center();
+  geo.computeBoundingBox();
+  const sz = geo.boundingBox.getSize(new THREE.Vector3());
+  geo.scale(1 / sz.x, 1 / sz.y, 1 / sz.z);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const naMaterial = (color, gloss) => new THREE.MeshPhysicalMaterial({
+  ...(color === null ? { vertexColors: true } : { color }),
+  roughness: gloss ? 0.28 : 0.34, metalness: 0.04,
+  clearcoat: gloss ? 0.6 : 0.45, clearcoatRoughness: 0.29, envMapIntensity: 1.15
+});
+
+/* cartoon for RNA/DNA: a tube through the sugar-phosphate backbone plus a rounded
+   slab per base, drawn as moulded forms rather than primitives — the tube is finely
+   segmented and domed at both ends, the slabs are chamfered, the sugar-to-base stems
+   are capsules, and everything is clearcoated.
+   colorFn(r, i, n) overrides the per-base palette. `slabThick` is in ångström and is
+   deliberately modest by default: looking straight down the axis of an A-form helix,
+   the hole through the middle has to stay open. `detail: 'hero'` raises the segment
+   counts for a figure the reader will look at closely. */
+export function nucleicCartoon(res, {
+  colorFn, radius = 0.72, scale = 1, bases = true, slabWidth = 2.8,
+  slabThick = 0.6, detail = 'std'
+} = {}) {
   const g = new THREE.Group();
   const col = new THREE.Color();
   const colorOf = (r, i) => colorFn ? colorFn(r, i, res.length) : col.set(NUC_COLOR[r.aa1] || '#9fb3c2').clone();
+  const seg = detail === 'hero' ? 20 : 14;
 
-  // backbone: smooth tube through C4' (falls back to P), split at chain breaks
+  // backbone: one tube per unbroken run of residues, through C4' (falling back to P)
   const runs = [];
   let run = [];
   for (let i = 0; i < res.length; i++) {
@@ -307,11 +541,12 @@ export function nucleicCartoon(res, { colorFn, radius = 0.6, scale = 1, bases = 
   }
   if (run.length) runs.push(run);
 
+  const capGeo = new THREE.SphereGeometry(radius * scale, seg, Math.round(seg * 0.7));
   for (const r0 of runs) {
     if (r0.length < 2) continue;
     const curve = new THREE.CatmullRomCurve3(r0.map(x => x.p.clone().multiplyScalar(scale)));
-    const segs = Math.max(8, r0.length * 6);
-    const geo = new THREE.TubeGeometry(curve, segs, radius * scale, 8, false);
+    const segs = Math.max(10, r0.length * 7);
+    const geo = new THREE.TubeGeometry(curve, segs, radius * scale, seg, false);
     // colour each ring of the tube by the nearest nucleotide
     const pos = geo.attributes.position;
     const cols = new Float32Array(pos.count * 3);
@@ -325,40 +560,48 @@ export function nucleicCartoon(res, { colorFn, radius = 0.6, scale = 1, bases = 
       }
     }
     geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    g.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.1 })));
+    g.add(new THREE.Mesh(geo, naMaterial(null, false)));
+    // dome both open ends: a visible open cylinder section is the clearest tell of
+    // an untouched primitive, and a strand terminus is usually in shot
+    for (const end of [r0[0], r0[r0.length - 1]]) {
+      const m = new THREE.Mesh(capGeo, naMaterial(colorOf(end.r, end.i), false));
+      m.position.copy(end.p).multiplyScalar(scale);
+      g.add(m);
+    }
   }
 
   if (!bases) return g;
-  const slabGeo = new THREE.BoxGeometry(1, 1, 1);
-  const stemGeo = new THREE.CylinderGeometry(0.16, 0.16, 1, 6, 1);
+  const slabGeo = roundedSlabGeometry(detail === 'hero' ? 6 : 4);
+  const stemGeo = new THREE.CapsuleGeometry(0.21 * scale, 1, 2, Math.max(8, seg - 4));
+  const up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < res.length; i++) {
     const r = res[i];
     const f = baseFrame(r);
     if (!f) continue;
-    const c = colorOf(r, i);
-    const matl = new THREE.MeshStandardMaterial({ color: c, roughness: 0.4, metalness: 0.08 });
+    const matl = naMaterial(colorOf(r, i), true);
     const axis = new THREE.Vector3().subVectors(f.centroid, f.c1);
     const len = axis.length();
     axis.normalize();
     const side = new THREE.Vector3().crossVectors(f.normal, axis).normalize();
     const basis = new THREE.Matrix4().makeBasis(axis, side, f.normal);
     const slab = new THREE.Mesh(slabGeo, matl);
-    slab.scale.set(len * 1.9 * scale, slabWidth * scale, 0.45 * scale);
+    slab.scale.set(len * 1.9 * scale, slabWidth * scale, slabThick * scale);
     slab.quaternion.setFromRotationMatrix(basis);
     slab.position.copy(f.c1).add(f.centroid).multiplyScalar(0.5 * scale)
       .addScaledVector(axis, len * 0.42 * scale);
     slab.userData.res = r;
     g.add(slab);
-    // short stem from the sugar to the slab
+    // the stem from the sugar to the slab, a capsule so its ends are not open discs
     const anchor = r.atoms["C4'"] || r.atoms.P;
     if (anchor) {
       const a = anchor.clone().multiplyScalar(scale);
       const b = f.c1.clone().multiplyScalar(scale);
       const dir = new THREE.Vector3().subVectors(b, a);
       const stem = new THREE.Mesh(stemGeo, matl);
-      stem.scale.set(scale, dir.length() || 0.01, scale);
+      stem.scale.set(1, Math.max(0.05, dir.length() - 0.42 * scale), 1);
       stem.position.copy(a).add(b).multiplyScalar(0.5);
-      stem.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      stem.quaternion.setFromUnitVectors(up, dir.clone().normalize());
+      stem.userData.res = r;
       g.add(stem);
     }
   }

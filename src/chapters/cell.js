@@ -1,6 +1,6 @@
 import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
-  canvas2d, quiz, label, mat, glowSprite, rng,
+  canvas2d, quiz, label, mat, glowSprite, rng, showcase, contactShadow,
   PAL, THREE
 } from '../kit.js';
 
@@ -10,198 +10,85 @@ export default {
   questions: ['Why does the nucleus exist?', 'How does an outside signal reach a gene?', 'What sets the pace of a cell?', 'Where do mutations get fixed into a lineage?'],
 
   async render(root, ctx) {
+    /* ===================== 0 · showcase: inside a cell ===================== */
+    {
+      const A = {};                      // world anchors, filled in by buildCell
+      const at = k => () => A[k] || new THREE.Vector3();
+
+      const sc = showcase(ctx, {
+        kicker: 'Where the genome lives',
+        title: 'A working cell, cut open',
+        lede: 'Before the biology, the place. An animal cell with the front quarter of its membrane removed. Organelles are roughly to scale with the cell and with each other — a ~15 µm cell, a ~6 µm nucleus, ~1 µm mitochondria — but ribosomes and surface receptors are drawn several times too large, or you would not see them at all. Scroll to move through it.',
+        viewer: {
+          camera: [3, 8, 46], target: [0, 0, 0], envTint: 'cool',
+          dof: { aperture: 0.00030, maxblur: 0.0034 },
+          bloom: { strength: 0.20, threshold: 1.2 },
+          minDistance: 8, maxDistance: 160,
+          build(api) { buildCell(api, A); }
+        },
+        steps: [
+          {
+            title: 'The nucleus, behind a double membrane',
+            body: 'All 46 chromosomes — about two metres of DNA — sit in a compartment roughly 6 µm across. Its envelope is the reason eukaryotic gene expression has a middle: transcription happens in here, translation out there, and every transcript has to be capped, spliced, polyadenylated and licensed before a pore will let it out.',
+            camera: [2, 7, 42], target: [-3, 0.6, 0],
+            pins: () => [
+              { at: at('nucleus'), label: 'Nucleus', detail: '~6 µm · 2 m of DNA in 46 chromosomes', tone: '3' },
+              { at: at('pore'), label: 'Nuclear pore complex', detail: '~3,000 per nucleus · ~1,000 proteins, ~120 MDa', tone: '1' },
+              { at: at('nucleolus'), label: 'Nucleolus', detail: 'rRNA transcribed, ribosomes assembled', tone: '2' }
+            ]
+          },
+          {
+            title: 'Where proteins are made — and where they are sent',
+            body: 'Free ribosomes in the cytosol build proteins that stay there. A ribosome that begins a protein carrying a <strong>signal peptide</strong> is pulled onto the endoplasmic reticulum and finishes synthesis straight into its lumen; that protein is then on the secretory path, through the Golgi, into a vesicle, and out. One short tag decides the destination.',
+            camera: [-9, 9, 31], target: [5.5, 1.5, 0],
+            pins: () => [
+              { at: at('er'), label: 'Rough endoplasmic reticulum', detail: 'ribosome-studded sheets, continuous with the nuclear envelope', tone: '4' },
+              { at: at('ribosome'), label: 'Ribosomes', detail: '25–30 nm in life · drawn several times too large', tone: '1' },
+              { at: at('golgi'), label: 'Golgi apparatus', detail: 'sorting and glycosylation, cis face in, trans face out', tone: '2' }
+            ]
+          },
+          {
+            title: 'Mitochondria carry a second genome',
+            body: 'Each mitochondrion holds its own <strong>16.6 kb circular genome</strong> — 13 proteins, 22 tRNAs, 2 rRNAs. The other ~1,100 mitochondrial proteins are encoded in the nucleus and imported. There are hundreds to thousands of copies per cell, inherited only from the mother, so a mitochondrial variant exists as a fraction of them — heteroplasmy — and traces a maternal lineage.',
+            camera: [10.9, -4.0, 11.2], target: [6.2, -6.6, 1.8],
+            pins: () => [
+              { at: at('mito'), label: 'Mitochondrion', detail: '~1 µm wide · most of the cell\'s ATP', tone: '1' },
+              { at: at('mtdna'), label: 'mtDNA', detail: '16.6 kb circle · 37 genes', tone: '2' },
+              { at: at('cristae'), label: 'Cristae', detail: 'folded inner membrane — the surface ATP synthase sits in', tone: '3' }
+            ]
+          },
+          {
+            title: 'A skeleton that doubles as a road network',
+            body: 'Microtubules radiate from the <strong>centrosome</strong> to the cortex, holding the cell\'s shape and positioning its organelles; motor proteins run vesicles along them. In mitosis the same microtubules are torn down and rebuilt into the spindle that pulls the chromosomes apart — the M phase of the cycle further down this page.',
+            camera: [-15, 15, 27], target: [1, 1, 0],
+            pins: () => [
+              { at: at('microtubule'), label: 'Microtubule', detail: '25 nm hollow tube of tubulin', tone: '3' },
+              { at: at('centrosome'), label: 'Centrosome', detail: 'where microtubules are nucleated', tone: '2' },
+              { at: at('cortex'), label: 'Actin cortex', detail: 'the mesh just under the membrane that sets cell shape', tone: '4' }
+            ]
+          },
+          {
+            title: 'The membrane is where signals arrive',
+            body: 'A <strong>4 nm lipid bilayer</strong> studded with receptors, transporters and adhesion molecules. Nothing outside the cell ever touches DNA. A growth factor binds a receptor here, and the news has to be relayed inward — which is the subject of the next section.',
+            camera: [29, -4, 19], target: [8, -4, 1],
+            pins: () => [
+              { at: at('membrane'), label: 'Plasma membrane', detail: '~4 nm bilayer', tone: '3' },
+              { at: at('receptor'), label: 'Receptor', detail: 'drawn far larger than life', tone: '2' }
+            ]
+          }
+        ]
+      });
+      root.append(sc.root);
+    }
+
     /* ================= 1 · compartments ================= */
-    const s1 = el('section', { class: 'band' });
+    const s1 = el('section', { class: 'band', style: 'padding-top:0' });
     const w1 = el('div', { class: 'wrap' });
     s1.append(w1);
     w1.append(el('div', { class: 'prose' },
       el('h2', { text: 'Compartments buy time, and time buys regulation' }),
       el('p', { html: 'Bacteria translate a message while it is still being transcribed. Eukaryotes cannot: the <strong>nuclear envelope</strong> physically separates transcription from translation, and every transcript has to be capped, spliced, polyadenylated and licensed before a nuclear pore will let it out. That separation is expensive, and it is the reason eukaryotes can do things bacteria cannot — splice out introns, proof-read transcripts, make several proteins from one gene, and hold a transcript in the nucleus as a regulatory decision in its own right.' }),
-      el('p', { html: 'Beyond the nucleus, location is destiny. A ribosome that begins translating a protein carrying a <strong>signal peptide</strong> is pulled to the endoplasmic reticulum and finishes synthesis into the ER lumen; that protein is then on the secretory path, through the Golgi, into a vesicle, and out. A protein without that tag stays in the cytosol. <strong>Mitochondria</strong> carry their own 16.6 kb circular genome encoding 13 proteins, 22 tRNAs and 2 rRNAs — the rest of their ~1 100 proteins are encoded in the nucleus and imported — and they are inherited only from the mother, which is why mitochondrial variants trace maternal lineages.' })));
-
-    const f1 = fig({
-      title: 'A cell in cross-section',
-      hint: 'orbit · hover a structure · follow a protein',
-      legend: [
-        ['#7aa2ff', 'nucleus'], [PAL.accent2, 'nucleolus'], [PAL.warn, 'endoplasmic reticulum'],
-        ['#c678ff', 'Golgi'], [PAL.accent, 'mitochondria'], ['#e8eef4', 'ribosomes / vesicles']
-      ],
-      note: 'Compartment sizes are roughly to scale for a ~15 µm animal cell with a ~6 µm nucleus and ~1 µm mitochondria. Ribosomes are drawn about six times too large — at true scale (25–30 nm) they would be barely visible, and there would be a few million of them. The cell is cut open so you can see inside.'
-    });
-    w1.append(f1.root);
-
-    const cellOut = readout();
-    f1.stage.append(el('div', { class: 'overlay' }, cellOut));
-
-    const STEPS = [
-      [0.00, 'In the nucleus: the gene is transcribed and the transcript is spliced and capped.'],
-      [0.14, 'Through a nuclear pore — about 3 000 per nucleus, each passing hundreds of molecules a second.'],
-      [0.30, 'In the cytosol: a ribosome binds the 5′ cap and starts translating.'],
-      [0.46, 'A signal peptide emerges — the ribosome is docked onto the ER membrane.'],
-      [0.62, 'Folded and glycosylated in the ER lumen, then packaged into a vesicle.'],
-      [0.78, 'Through the Golgi stack: sorted, further modified, addressed.'],
-      [0.92, 'Fused with the plasma membrane — secreted, about an hour after transcription began.']
-    ];
-    let follow = true, tripT = 0, tripSpeed = 0.09;
-    let traveller = null, path = null, pickables = [];
-
-    makeViewer(ctx, f1.stage, {
-      camera: [0, 6, 40], autoRotate: false,
-      build(api) {
-        const R = 14;
-        // plasma membrane, cut open towards the camera
-        const memb = new THREE.Mesh(
-          new THREE.SphereGeometry(R, 48, 32),
-          new THREE.MeshStandardMaterial({
-            color: 0x2b6f8f, roughness: 0.6, transparent: true, opacity: 0.3,
-            side: THREE.BackSide, depthWrite: false
-          }));
-        memb.userData.info = 'Plasma membrane\na 4 nm lipid bilayer studded with receptors,\ntransporters and adhesion molecules';
-        api.scene.add(memb); pickables.push(memb);
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(R, 0.12, 8, 120), mat('#2b6f8f', { rough: 0.5 }));
-        rim.rotation.x = Math.PI / 2; api.scene.add(rim);
-
-        // nucleus
-        const nuc = new THREE.Mesh(new THREE.SphereGeometry(5.4, 40, 28),
-          new THREE.MeshStandardMaterial({ color: 0x7aa2ff, roughness: 0.5, transparent: true, opacity: 0.22, depthWrite: false }));
-        nuc.position.set(-3.2, 0.6, 0);
-        nuc.userData.info = 'Nucleus — about 6 µm across\n2 m of DNA in 46 chromosomes\ntranscription, splicing, replication and repair\nhappen here — translation does not';
-        api.scene.add(nuc); pickables.push(nuc);
-        const nucleolus = new THREE.Mesh(new THREE.SphereGeometry(1.7, 24, 18), mat(PAL.accent2, { rough: 0.45, transparent: true, opacity: 0.75 }));
-        nucleolus.position.set(-4.4, -0.6, 0.8);
-        nucleolus.userData.info = 'Nucleolus\nwhere rRNA is transcribed and ribosomes\nare assembled — the busiest transcription\nsite in the cell';
-        api.scene.add(nucleolus); pickables.push(nucleolus);
-
-        // chromatin hints
-        const rr = rng(77);
-        for (let k = 0; k < 7; k++) {
-          const pts = [];
-          let p = new THREE.Vector3((rr() - 0.5) * 5, (rr() - 0.5) * 5, (rr() - 0.5) * 5);
-          for (let i = 0; i < 9; i++) {
-            pts.push(p.clone());
-            p = p.clone().add(new THREE.Vector3((rr() - 0.5) * 2.6, (rr() - 0.5) * 2.6, (rr() - 0.5) * 2.6));
-            if (p.length() > 4.3) p.setLength(4.0);
-          }
-          const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.1, 6, false),
-            mat(k % 3 ? '#9fb8ff' : PAL.accent3, { rough: 0.6, transparent: true, opacity: 0.8 }));
-          tube.position.copy(nuc.position);
-          api.scene.add(tube);
-        }
-        // nuclear pores
-        const poreGeo = new THREE.TorusGeometry(0.42, 0.14, 8, 16);
-        for (let k = 0; k < 10; k++) {
-          const a = k / 10 * Math.PI * 2, b = (k % 3 - 1) * 0.7;
-          const dir = new THREE.Vector3(Math.cos(a) * Math.cos(b), Math.sin(b), Math.sin(a) * Math.cos(b));
-          const pore = new THREE.Mesh(poreGeo, mat('#cfe6ff', { rough: 0.4 }));
-          pore.position.copy(nuc.position).add(dir.clone().multiplyScalar(5.4));
-          pore.lookAt(nuc.position);
-          pore.userData.info = 'Nuclear pore complex\n~1 000 proteins, ~120 MDa\nmRNA leaves here, transcription factors enter';
-          api.scene.add(pore); pickables.push(pore);
-        }
-
-        // rough ER: curved sheets around the nucleus
-        const erMat = mat(PAL.warn, { rough: 0.5, transparent: true, opacity: 0.92 });
-        for (let k = 0; k < 3; k++) {
-          const er = new THREE.Mesh(new THREE.TorusGeometry(6.8 + k * 1.3, 0.34, 8, 90, Math.PI * 1.1), erMat);
-          er.position.set(-2.4, 0.4, 0);
-          er.rotation.set(0.35 + k * 0.1, 0.2, -0.5 + k * 0.45);
-          er.userData.info = 'Rough endoplasmic reticulum\nribosome-studded sheets; proteins with a signal\npeptide are translated straight into the lumen';
-          api.scene.add(er); pickables.push(er);
-        }
-        // Golgi stack
-        const golgi = new THREE.Group();
-        for (let k = 0; k < 5; k++) {
-          const disc = new THREE.Mesh(new THREE.TorusGeometry(2.3 - k * 0.22, 0.26, 8, 50, Math.PI * 1.25),
-            mat('#c678ff', { rough: 0.5 }));
-          disc.position.y = k * 0.62;
-          disc.rotation.x = Math.PI / 2 - 0.25;
-          golgi.add(disc);
-        }
-        golgi.position.set(6.4, 1.4, 1.2);
-        golgi.rotation.z = -0.3;
-        golgi.userData.info = 'Golgi apparatus\nsorting and glycosylation; cis face receives\nfrom the ER, trans face ships out';
-        golgi.children.forEach(c => { c.userData.info = golgi.userData.info; pickables.push(c); });
-        api.scene.add(golgi);
-
-        // mitochondria
-        const mitoPos = [[5.5, -6.2, 1], [-7.5, -7.0, -2], [9.2, -2.0, -3], [1.5, 8.2, 1.5], [-9.5, 5.2, 2]];
-        mitoPos.forEach((p, i) => {
-          const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.72, 2.0 + (i % 3) * 0.6, 8, 16),
-            mat(PAL.accent, { rough: 0.45 }));
-          m.position.set(...p);
-          m.rotation.z = i * 1.1; m.rotation.y = i * 0.6;
-          m.userData.info = 'Mitochondrion\nits own 16.6 kb circular genome (13 proteins),\nmaternally inherited; makes most of the cell\'s ATP';
-          api.scene.add(m); pickables.push(m);
-        });
-
-        // free ribosomes
-        const rib = new THREE.InstancedMesh(new THREE.SphereGeometry(0.16, 8, 6), mat('#8fa0ad', { rough: 0.6 }), 150);
-        const d = new THREE.Object3D(), r2 = rng(5);
-        let placed = 0;
-        while (placed < 150) {
-          const v = new THREE.Vector3((r2() - 0.5) * 2, (r2() - 0.5) * 2, (r2() - 0.5) * 2).multiplyScalar(R * 0.95);
-          if (v.length() > R * 0.96) continue;
-          if (v.distanceTo(nuc.position) < 5.8) continue;
-          d.position.copy(v); d.updateMatrix(); rib.setMatrixAt(placed++, d.matrix);
-        }
-        rib.instanceMatrix.needsUpdate = true;
-        api.scene.add(rib);
-
-        // labels
-        const L = (t, x, y, z, c = PAL.ink2) => { const s = label(t, { color: c, size: 1.2 }); s.position.set(x, y, z); api.scene.add(s); };
-        L('nucleus', -3.4, 6.5, 2.5, '#9fb8ff');
-        L('nucleolus', -8.4, -3.2, 2.5, PAL.accent2);
-        L('rough ER', -11.4, 4.6, 2.5, PAL.warn);
-        L('Golgi', 9.4, 5.0, 2.5, '#c678ff');
-        L('mitochondria', 6.4, -8.6, 2.5, PAL.accent);
-        L('plasma membrane', 0, -15.6, 0);
-
-        // the secretory path
-        path = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(-4.5, 1.2, 1.5),
-          new THREE.Vector3(-3.0, 4.2, 3.2),
-          new THREE.Vector3(0.2, 4.4, 3.6),
-          new THREE.Vector3(2.4, 2.4, 3.0),
-          new THREE.Vector3(4.2, 3.0, 2.2),
-          new THREE.Vector3(6.2, 3.4, 1.6),
-          new THREE.Vector3(8.0, 1.0, 1.0),
-          new THREE.Vector3(10.6, -1.6, 0.6),
-          new THREE.Vector3(12.9, -3.6, 0.2)
-        ]);
-        const line = new THREE.Mesh(new THREE.TubeGeometry(path, 90, 0.05, 6, false),
-          mat('#e8eef4', { rough: 0.9, transparent: true, opacity: 0.3 }));
-        line.name = 'path';
-        api.scene.add(line);
-        traveller = new THREE.Group();
-        const core = new THREE.Mesh(new THREE.SphereGeometry(0.46, 16, 12), mat(PAL.accent, { rough: 0.25 }));
-        traveller.add(core, glowSprite(PAL.accent, 2.6));
-        api.scene.add(traveller);
-
-        api.hover(() => pickables, hit => hit.object.userData?.info || null);
-        fitView(api, 34, 36);
-        api.camera.position.set(2, 5, api.camera.position.z);
-        api.controls.target.set(1, 0, 0);
-        api.controls.update();
-        api.setHome();
-      },
-      tick(api, dt) {
-        if (!traveller || !path) return;
-        if (follow) tripT = (tripT + dt * tripSpeed) % 1;
-        traveller.visible = follow;
-        api.scene.getObjectByName('path').visible = follow;
-        if (follow) {
-          traveller.position.copy(path.getPointAt(tripT));
-          let step = STEPS[0];
-          for (const s of STEPS) if (tripT >= s[0]) step = s;
-          cellOut.set(`following one protein\n${step[1]}`);
-        }
-      }
-    });
-
-    f1.controls.append(
-      el('div', { class: 'ctl' }, el('span', { class: 'lab', text: 'Secretory path' }),
-        toggle({ label: 'Follow a protein', value: true, onchange: v => { follow = v; if (!v) cellOut.set('hover any structure for what it does'); } })),
-      slider({ label: 'Journey speed', min: 0.02, max: 0.3, step: 0.01, value: 0.09, format: v => v.toFixed(2), oninput: v => { tripSpeed = v; } }));
+      el('p', { html: 'Beyond the nucleus, location is destiny: a protein with a signal peptide ends up outside the cell, the same protein without one stays in the cytosol, and a mitochondrion keeps its own small genome separate from the nuclear one. Three facts about the cell set up everything that follows — it is compartmentalised, it is crowded, and it is on a clock.' })));
 
     w1.append(el('div', { class: 'grid', style: 'margin:20px 0 6px' },
       card('~10¹⁰', 'protein molecules per cell', 'Against roughly 10⁵–10⁶ mRNA molecules. Each transcript is read many times — which is why protein copy number is far better buffered than transcript count.'),
@@ -249,7 +136,7 @@ export default {
     }
     let sim = simulate();
     const c2 = canvas2d(ctx, f2.stage, (c, w, h) => {
-      const pad = { l: 44, r: 16, t: 26, b: 34 };
+      const pad = { l: 52, r: 40, t: 26, b: 34 };
       const W = w - pad.l - pad.r, H = h - pad.t - pad.b;
       const x = t => pad.l + (t / TOTAL) * W;
       // ligand pulse band
@@ -280,7 +167,15 @@ export default {
         c.font = "600 11.5px Inter, sans-serif"; c.textAlign = 'right';
         c.fillText(`${name} · peak ${sim.t[pi].toFixed(0)} min`, w - pad.r, pad.t + 6 + 16 * series.findIndex(s => s[0] === k));
       });
-      c.fillStyle = PAL.ink3; c.font = "500 11px 'IBM Plex Mono', monospace"; c.textAlign = 'left';
+      // y axis: every curve is normalised, so the scale is 0 to its own peak
+      c.strokeStyle = '#1e2832';
+      c.beginPath(); c.moveTo(pad.l, pad.t); c.lineTo(pad.l, pad.t + H); c.stroke();
+      c.fillStyle = PAL.ink3; c.font = "500 11px 'IBM Plex Mono', monospace"; c.textAlign = 'right';
+      c.fillText('peak', pad.l - 7, pad.t + H - 0.92 * H + 4);
+      c.fillText('0', pad.l - 7, pad.t + H + 4);
+      c.save(); c.translate(15, pad.t + H / 2); c.rotate(-Math.PI / 2);
+      c.textAlign = 'center'; c.fillText('relative level', 0, 0); c.restore();
+      c.textAlign = 'left';
       c.fillText('each curve scaled to its own maximum', pad.l, h - 8);
     });
     const rerun = () => { sim = simulate(); c2.render(); };
@@ -337,14 +232,21 @@ export default {
         const R = 8.6;
         let a0 = Math.PI / 2;
         const T = totalH();
+        // a dark groove behind the phases, so the coloured arcs sit in something
+        const track = new THREE.Mesh(new THREE.TorusGeometry(R, 1.42, 20, 140),
+          mat(0x121a22, { rough: 0.85, metal: 0 }));
+        track.position.z = -0.5;
+        api.scene.add(track);
         PHASES.forEach(p => {
           const sweep = (p.h / T) * Math.PI * 2;
-          const arc = new THREE.Mesh(new THREE.TorusGeometry(R, 0.72, 12, 90, sweep), mat(p.col, { rough: 0.45 }));
+          const arc = cappedArc(R, 1.2, sweep,
+            mat(p.col, { rough: 0.25, metal: 0.05, physical: true, clearcoat: 0.7 }),
+            { tubular: 140, radial: 20 });
           arc.rotation.z = a0 - sweep;
           api.scene.add(arc); arcs.push(arc);
           const mid = a0 - sweep / 2;
           const lab = label(p.k, { color: p.col, size: 1.5 });
-          lab.position.set(Math.cos(mid) * (R + 3.0), Math.sin(mid) * (R + 3.0), 0);
+          lab.position.set(Math.cos(mid) * (R - 3.0), Math.sin(mid) * (R - 3.0), 0);
           api.scene.add(lab);
           a0 -= sweep;
         });
@@ -354,7 +256,8 @@ export default {
           acc += p.h / T;
           if (i === 0 || i === 2) {
             const a = Math.PI / 2 - acc * Math.PI * 2;
-            const g = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.6, 1.4), mat('#e8eef4', { rough: 0.3 }));
+            const g = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 4.6, 10, 20),
+              mat('#e8eef4', { rough: 0.2, metal: 0.06, physical: true, clearcoat: 0.8 }));
             g.position.set(Math.cos(a) * R, Math.sin(a) * R, 0);
             g.rotation.z = a - Math.PI / 2;
             g.userData.name = i === 0 ? 'G1/S checkpoint' : 'G2/M checkpoint';
@@ -362,12 +265,13 @@ export default {
           }
         });
         marker = new THREE.Group();
-        marker.add(new THREE.Mesh(new THREE.SphereGeometry(1.15, 20, 16), mat('#e8eef4', { rough: 0.3 })), glowSprite(PAL.accent, 4.5));
+        marker.add(new THREE.Mesh(new THREE.SphereGeometry(1.6, 36, 26),
+          mat('#f3f8fc', { rough: 0.16, metal: 0.06, physical: true, clearcoat: 0.9 })), glowSprite(PAL.accent, 6));
         api.scene.add(marker);
         const centre = label('one cell cycle', { color: PAL.ink3, size: 1.25 });
         centre.position.set(0, 0, 0);
         api.scene.add(centre);
-        fitView(api, 2 * R + 8, 2 * R + 10);
+        fitView(api, 2 * R + 5.2, 2 * R + 5.6, 1.02);
       },
       tick(api, dt) {
         const T = totalH();
@@ -386,7 +290,7 @@ export default {
         }
         const a = Math.PI / 2 - cyclePos * Math.PI * 2;
         const R = 8.6;
-        marker.position.set(Math.cos(a) * R, Math.sin(a) * R, 0.6);
+        marker.position.set(Math.cos(a) * R, Math.sin(a) * R, 0.9);
         ckptMarks.forEach(g => { g.visible = ckptOn; });
         const dna = p.k === 'G1' ? '2C' : p.k === 'S' ? '2C → 4C' : '4C';
         cycOut.set(
@@ -439,4 +343,269 @@ function card(stat, title, body) {
     el('span', { class: 'stat', text: stat }),
     el('h4', { text: title }),
     el('p', { text: body }));
+}
+
+/* ---------------------------------------------------------------------------
+   The showcase scene: an animal cell with the front quarter of its plasma
+   membrane cut away. 1 world unit ≈ 0.54 µm, so the 14-unit cell is about
+   15 µm across, the nucleus about 6 µm and a mitochondrion about 1 µm wide.
+   Ribosomes and receptors are deliberately oversized (see the lede).
+   Every anchor the pins hang off is written into `A` as a world position.
+--------------------------------------------------------------------------- */
+const CELL_R = 14;
+
+/* a partial torus has two open ends; give it rounded caps so it does not read
+   as a cut pipe under the reflective probe */
+function cappedArc(radius, tube, arc, material, { tubular = 120, radial = 16 } = {}) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.TorusGeometry(radius, tube, radial, tubular, arc), material));
+  const cap = new THREE.SphereGeometry(tube, radial, Math.round(radial * 0.7));
+  [0, arc].forEach(a => {
+    const m = new THREE.Mesh(cap, material);
+    m.position.set(Math.cos(a) * radius, Math.sin(a) * radius, 0);
+    g.add(m);
+  });
+  return g;
+}
+
+function buildCell(api, A) {
+  const S = api.scene;
+  S.fog = new THREE.FogExp2(0x070a0e, 0.0075);
+  const R = CELL_R;
+  const nucC = new THREE.Vector3(-3.2, 0.8, -0.6);
+  const NR = 5.4;
+
+  /* ---- plasma membrane: a shell with a quarter wedge removed at the front ---- */
+  const membMat = new THREE.MeshPhysicalMaterial({
+    color: 0x3f7f9c, roughness: 0.22, metalness: 0.04, transparent: true, opacity: 0.32,
+    side: THREE.BackSide, depthWrite: false, envMapIntensity: 1.6
+  });
+  const memb = new THREE.Mesh(new THREE.SphereGeometry(R, 64, 40, Math.PI * 0.75, Math.PI * 1.5), membMat);
+  memb.userData.noShadow = true;
+  S.add(memb);
+  A.membrane = new THREE.Vector3(0.52, -0.22, 0.56).normalize().multiplyScalar(R - 0.3);
+
+  /* ---- receptors: stalk + head, standing on the membrane, pointing out ---- */
+  const recMat = mat(PAL.accent2, { rough: 0.25, metal: 0.05, physical: true, clearcoat: 0.7 });
+  const headGeo = new THREE.SphereGeometry(0.46, 18, 14);
+  const stalkGeo = new THREE.CapsuleGeometry(0.17, 1.0, 8, 14);
+  const gold = Math.PI * (3 - Math.sqrt(5));
+  for (let k = 0; k < 24; k++) {
+    const y = 1 - (k / 23) * 2;
+    const rad = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = gold * k;
+    const dir = new THREE.Vector3(Math.cos(th) * rad, y, Math.sin(th) * rad);
+    if (dir.z > 0.35) continue;                       // inside the cut-away wedge
+    const g = new THREE.Group();
+    const st = new THREE.Mesh(stalkGeo, recMat);
+    const hd = new THREE.Mesh(headGeo, recMat);
+    hd.position.y = 0.82;
+    g.add(st, hd);
+    g.position.copy(dir).multiplyScalar(R - 0.2);
+    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    S.add(g);
+    // the step-5 camera looks at the lower right of the cell: pin the receptor
+    // nearest that part of the surface so the badge never lands on empty space
+    const want = new THREE.Vector3(0.42, -0.62, 0.52).normalize();
+    const score = dir.dot(want);
+    if (score > (A._recScore ?? 0.6)) { A._recScore = score; A.receptor = g.position.clone().addScaledVector(dir, 1.3); }
+  }
+  A.receptor = A.receptor || new THREE.Vector3(R - 0.2, 0, 0);
+
+  /* ---- actin cortex: arcs riding just inside the membrane ---- */
+  const corMat = mat(0x8e7a92, { rough: 0.42, metal: 0.03, physical: true, clearcoat: 0.35 });
+  const rc = rng(404);
+  for (let k = 0; k < 5; k++) {
+    const g = cappedArc(R * 0.93, 0.115, Math.PI * (0.45 + rc() * 0.35), corMat, { tubular: 90, radial: 8 });
+    g.rotation.set(0.6 + rc() * 1.4, rc() * Math.PI, rc() * Math.PI);
+    S.add(g);
+  }
+  A.cortex = new THREE.Vector3(-R * 0.62, R * 0.64, 1.0);
+
+  /* ---- nucleus ---- */
+  const nuc = new THREE.Mesh(new THREE.SphereGeometry(NR, 72, 52),
+    new THREE.MeshPhysicalMaterial({
+      color: 0x8fb4ff, roughness: 0.18, metalness: 0.02, clearcoat: 1, clearcoatRoughness: 0.18,
+      transparent: true, opacity: 0.30, depthWrite: false, envMapIntensity: 1.6
+    }));
+  nuc.position.copy(nucC);
+  nuc.userData.noShadow = true;
+  S.add(nuc);
+  A.nucleus = nucC.clone().add(new THREE.Vector3(-NR * 0.72, -NR * 0.1, NR * 0.62));
+
+  const nucleolus = new THREE.Mesh(new THREE.SphereGeometry(1.9, 40, 30),
+    mat(PAL.accent2, { rough: 0.22, metal: 0.04, physical: true, clearcoat: 0.8 }));
+  nucleolus.position.copy(nucC).add(new THREE.Vector3(-1.3, -1.2, 1.1));
+  S.add(nucleolus);
+  A.nucleolus = nucleolus.position.clone();
+
+  /* chromatin: thick glossy strands, confined to the nucleus */
+  const rr = rng(77);
+  const chrMat = [mat(0x9ec9ff, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.6 }),
+  mat(0xc678ff, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.6 }),
+  mat(0x59e0a8, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.6 })];
+  for (let k = 0; k < 9; k++) {
+    const pts = [];
+    let p = new THREE.Vector3((rr() - 0.5) * 5, (rr() - 0.5) * 5, (rr() - 0.5) * 5);
+    for (let i = 0; i < 10; i++) {
+      pts.push(p.clone());
+      p = p.clone().add(new THREE.Vector3((rr() - 0.5) * 3.0, (rr() - 0.5) * 3.0, (rr() - 0.5) * 3.0));
+      if (p.length() > NR * 0.78) p.setLength(NR * 0.72);
+    }
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 64, 0.26, 10, false), chrMat[k % 3]);
+    tube.position.copy(nucC);
+    S.add(tube);
+  }
+
+  /* nuclear pores, sitting in the envelope */
+  const poreGeo = new THREE.TorusGeometry(0.62, 0.22, 12, 28);
+  const poreMat = mat(0xdfeeff, { rough: 0.25, metal: 0.06, physical: true, clearcoat: 0.7 });
+  for (let k = 0; k < 14; k++) {
+    const y = 1 - (k / 13) * 2;
+    const rad = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = gold * k * 1.7;
+    const dir = new THREE.Vector3(Math.cos(th) * rad, y, Math.sin(th) * rad);
+    const pore = new THREE.Mesh(poreGeo, poreMat);
+    pore.position.copy(nucC).addScaledVector(dir, NR);
+    pore.lookAt(nucC);
+    S.add(pore);
+    if (dir.z > 0.45 && dir.y > 0.2 && !A.pore) A.pore = pore.position.clone();
+  }
+  A.pore = A.pore || nucC.clone().add(new THREE.Vector3(0, NR * 0.6, NR * 0.8));
+
+  /* ---- rough ER: curved sheets wrapped around the nucleus ---- */
+  const erMat = mat(PAL.warn, { rough: 0.24, metal: 0.04, physical: true, clearcoat: 0.75 });
+  const ribPts = [];
+  for (let k = 0; k < 4; k++) {
+    const rad = 6.9 + k * 1.5, arc = Math.PI * (1.0 + k * 0.06);
+    const g = cappedArc(rad, 0.55, arc, erMat, { tubular: 110, radial: 14 });
+    g.position.copy(nucC).add(new THREE.Vector3(0.9, 0.2, 0.3));
+    g.rotation.set(0.34 + k * 0.12, 0.18, -0.55 + k * 0.42);
+    S.add(g);
+    g.updateMatrixWorld(true);
+    // ribosomes studding the sheet
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 25) * arc;
+      const local = new THREE.Vector3(Math.cos(a) * rad, Math.sin(a) * rad, 0)
+        .add(new THREE.Vector3(0, 0, (i % 2 ? 1 : -1) * 0.62));
+      ribPts.push(g.localToWorld(local));
+    }
+    if (k === 2) A.er = g.localToWorld(new THREE.Vector3(Math.cos(arc * 0.35) * rad, Math.sin(arc * 0.35) * rad, 0));
+  }
+  A.ribosome = ribPts[Math.floor(ribPts.length * 0.58)].clone();
+
+  /* free ribosomes in the cytosol */
+  const r2 = rng(5);
+  const freeRib = [];
+  while (freeRib.length < 230) {
+    const v = new THREE.Vector3(r2() - 0.5, r2() - 0.5, r2() - 0.5).multiplyScalar(2 * R * 0.94);
+    if (v.length() > R * 0.93) continue;
+    if (v.distanceTo(nucC) < NR + 0.5) continue;
+    freeRib.push(v);
+  }
+  const allRib = ribPts.concat(freeRib);
+  const rib = new THREE.InstancedMesh(new THREE.SphereGeometry(0.19, 10, 8),
+    mat(0xc8d4de, { rough: 0.38, metal: 0.04 }), allRib.length);
+  const d3 = new THREE.Object3D();
+  allRib.forEach((v, i) => { d3.position.copy(v); d3.updateMatrix(); rib.setMatrixAt(i, d3.matrix); });
+  rib.instanceMatrix.needsUpdate = true;
+  S.add(rib);
+
+  /* ---- Golgi: a stack of curved cisternae ---- */
+  const golgiMat = mat(0xc678ff, { rough: 0.22, metal: 0.04, physical: true, clearcoat: 0.8 });
+  const golgi = new THREE.Group();
+  for (let k = 0; k < 5; k++) {
+    const g = cappedArc(2.7 - k * 0.26, 0.34, Math.PI * 1.2, golgiMat, { tubular: 90, radial: 14 });
+    g.position.y = k * 0.86;
+    g.rotation.x = Math.PI / 2 - 0.22;
+    golgi.add(g);
+  }
+  golgi.position.set(7.2, 1.6, 2.4);
+  golgi.rotation.z = -0.3;
+  S.add(golgi);
+  A.golgi = new THREE.Vector3(7.2, 4.4, 4.0);
+
+  /* vesicles budding off toward the membrane */
+  const vesMat = mat(0xe8eef4, { rough: 0.2, metal: 0.05, physical: true, clearcoat: 0.8 });
+  [[9.0, 0.2, 2.2], [10.6, -1.4, 1.6], [12.0, -2.8, 0.9], [8.2, 3.6, 2.8]].forEach(p => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.52, 20, 16), vesMat);
+    m.position.set(...p); S.add(m);
+  });
+
+  /* ---- mitochondria ---- */
+  const mitoOuter = mat(PAL.accent, { rough: 0.22, metal: 0.05, physical: true, clearcoat: 0.85 });
+  mitoOuter.transparent = true; mitoOuter.opacity = 0.62; mitoOuter.depthWrite = false;
+  const cristaeMat = mat(0x0f9c80, { rough: 0.35, metal: 0.05, physical: true, clearcoat: 0.5 });
+  const mtdnaMat = mat(0xffe9a8, { rough: 0.25, emissive: 0xffc24a, emissiveIntensity: 0.6, physical: true, clearcoat: 0.6 });
+  const MITO = [[6.2, -6.6, 1.8, 3.2, 0.5], [-7.8, -7.2, -1.4, 2.4, 1.9], [10.2, -1.6, -2.4, 2.0, 2.6],
+  [1.2, 8.6, 1.2, 2.6, 0.9], [-10.0, 4.4, 1.4, 2.2, 2.2]];
+  MITO.forEach(([x, y, z, len, rot], i) => {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.98, len, 14, 28), mitoOuter);
+    body.renderOrder = 2;
+    g.add(body);
+    const nCr = Math.max(3, Math.round(len * 1.3));
+    for (let k = 0; k < nCr; k++) {
+      const cr = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.15, 10, 22, Math.PI * 1.5), cristaeMat);
+      cr.position.y = (k / (nCr - 1) - 0.5) * len * 0.92;
+      cr.rotation.x = Math.PI / 2;
+      cr.rotation.y = k * 0.9;
+      g.add(cr);
+      if (i === 0 && k === 1) A.cristae = new THREE.Vector3(x, y, z).add(new THREE.Vector3(0, 0, 0));
+    }
+    const dna = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.09, 10, 26), mtdnaMat);
+    dna.rotation.set(0.7, 0.4, 0);
+    dna.position.y = len * 0.12;
+    g.add(dna);
+    g.position.set(x, y, z);
+    g.rotation.z = rot; g.rotation.y = i * 0.6;
+    S.add(g);
+    if (i === 0) {
+      A.mito = new THREE.Vector3(x, y, z).add(new THREE.Vector3(1.4, 1.6, 0.6));
+      g.updateMatrixWorld(true);
+      A.mtdna = dna.getWorldPosition(new THREE.Vector3());
+      A.cristae = g.localToWorld(new THREE.Vector3(0, -len * 0.38, 0.7));
+    }
+  });
+
+  /* ---- cytoskeleton ---- */
+  const mtMat = mat(0x92a6b8, { rough: 0.36, metal: 0.04, physical: true, clearcoat: 0.4 });
+  const cen = new THREE.Vector3(3.0, 3.4, 1.2);
+  const toNuc = nucC.clone().sub(cen).normalize();
+  const capGeo = new THREE.SphereGeometry(0.2, 12, 9);
+  const rm = rng(1812);
+  let mtMid = null;
+  for (let k = 0; k < 22; k++) {
+    const y = 1 - (k / 21) * 2;
+    const rad = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = gold * k;
+    const dir = new THREE.Vector3(Math.cos(th) * rad, y, Math.sin(th) * rad);
+    if (dir.dot(toNuc) > 0.45) continue;                 // would run through the nucleus
+    const end = cen.clone().addScaledVector(dir, R * 0.9);
+    const mid = cen.clone().addScaledVector(dir, R * 0.45)
+      .add(new THREE.Vector3(rm() - 0.5, rm() - 0.5, rm() - 0.5).multiplyScalar(2.2));
+    const curve = new THREE.CatmullRomCurve3([cen.clone(), mid, end]);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 26, 0.15, 9, false), mtMat);
+    S.add(tube);
+    const cp = new THREE.Mesh(capGeo, mtMat); cp.position.copy(end); S.add(cp);
+    if (!mtMid && dir.y > 0.3 && dir.z > 0) mtMid = curve.getPointAt(0.55);
+  }
+  A.microtubule = mtMid || cen.clone().add(new THREE.Vector3(0, 6, 0));
+  const centro = new THREE.Group();
+  [[0, 0, 0, 0], [0.9, 0.3, 0.2, Math.PI / 2]].forEach(([x, y, z, rx]) => {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.2, 18, 1, false),
+      mat(0xffd166, { rough: 0.25, metal: 0.08, physical: true, clearcoat: 0.8 }));
+    b.position.set(x, y, z); b.rotation.x = rx;
+    centro.add(b);
+  });
+  centro.position.copy(cen);
+  S.add(centro);
+  A.centrosome = cen.clone().add(new THREE.Vector3(0, -0.9, 0.9));
+
+  const sh = contactShadow(R * 1.9, { opacity: 0.4 });
+  sh.position.y = -R * 1.12;
+  S.add(sh);
+
+  fitView(api, R * 2.05, R * 2.2, 1.0);
 }

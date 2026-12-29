@@ -2,7 +2,9 @@ import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
   canvas2d, quiz, mat, label, PAL, THREE
 } from '../kit.js';
-import { loadStructure, nucleicCartoon, basePairs, baseFrame, NUC_COLOR } from '../lib/pdb.js';
+import { loadStructure, basePairs, baseFrame, nucleicCartoon, NUC_COLOR } from '../lib/pdb.js';
+
+
 
 /* ---------------------------------------------------------------------------
    Reference data used in this chapter.
@@ -155,14 +157,17 @@ function disposeTree(g) {
 }
 
 /* rods between the paired bases of a rendered nucleotide list */
-function pairRods(res, pairs, { wc = PAL.accent, other = PAL.warn, radius = 0.22 } = {}) {
+function pairRods(res, pairs, { wc = PAL.accent, other = PAL.warn, radius = 0.3 } = {}) {
   const g = new THREE.Group();
-  const mats = { wc: mat(wc, { rough: 0.3, emissive: wc, emissiveIntensity: 0.25 }), other: mat(other, { rough: 0.3 }) };
+  const mats = {
+    wc: mat(wc, { rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.5 }),
+    other: mat(other, { rough: 0.28, metal: 0.04, physical: true, clearcoat: 0.5 })
+  };
   for (const p of pairs) {
     const fa = baseFrame(res[p.a]), fb = baseFrame(res[p.b]);
     if (!fa || !fb) continue;
     const dir = fb.centroid.clone().sub(fa.centroid);
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, dir.length(), 6, 1), mats[p.kind === 'WC' ? 'wc' : 'other']);
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(radius, Math.max(0.01, dir.length() - 2 * radius), 2, 12), mats[p.kind === 'WC' ? 'wc' : 'other']);
     m.position.copy(fa.centroid).add(fb.centroid).multiplyScalar(0.5);
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
     g.add(m);
@@ -289,10 +294,10 @@ export default {
       const topY = Math.max(geoRNA.rise * geoRNA.n, geoDNA.rise * geoDNA.n) * 0.5;
       const makeOne = (res, geo, xoff, title, sub) => {
         const inner = new THREE.Group();
-        inner.add(nucleicCartoon(res, { radius: 0.55 }));
+        inner.add(nucleicCartoon(res, { radius: 0.78, slabWidth: 2.8, slabThick: 0.8, detail: 'hero' }));
         if (showAxis) {
           const h = geo.rise * (geo.n + 1.6);
-          const ax = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, h, 8, 1), mat(0x7f93a3, { rough: 0.5 }));
+          const ax = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, h, 2, 12), mat(0x7f93a3, { rough: 0.35, metal: 0.05, physical: true, clearcoat: 0.4 }));
           ax.position.copy(geo.centre);
           ax.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), geo.axis.clone());
           inner.add(ax);
@@ -327,18 +332,23 @@ export default {
       if (!api || !g1) return;
       // labels are sprites, so keep them at the depth of the molecule they name
       labels1.forEach(({ t, t2, xoff, topY, r }) => {
-        if (view1Mode === 'side') { t.position.set(xoff, topY + 7.5, 0); t2.position.set(xoff, topY + 4.3, 0); }
-        else { t.position.set(xoff, 0, -(r + 8.6)); t2.position.set(xoff, 0, -(r + 5.6)); }
+        if (view1Mode === 'side') { t.position.set(xoff, topY + 5.2, 0); t2.position.set(xoff, topY + 2.8, 0); }
+        else { t.position.set(xoff, 0, -(r + 4.4)); t2.position.set(xoff, 0, -(r + 2.2)); }
       });
-      if (view1Mode === 'side') { frameGroup(api, g1, 1.05); return; }
-      // look straight down the helix axis, which standUp put along +Y
-      const box = new THREE.Box3().setFromObject(g1);
+      if (view1Mode === 'side') { frameGroup(api, g1, 1.02); return; }
+      // look straight down the helix axis, which standUp put along +Y.
+      // frame on the duplexes alone — the title sprites sit behind them and would
+      // otherwise drag the centre of the shot backwards
+      const box = new THREE.Box3();
+      g1.updateMatrixWorld(true);
+      g1.traverse(o => { if (o.isMesh) box.expandByObject(o); });
       const size = new THREE.Vector3(), c = new THREE.Vector3();
       box.getSize(size); box.getCenter(c);
       g1.position.sub(c);
+      g1.position.z += 2.6;     // room at the top of the shot for the two titles
       const t = Math.tan(THREE.MathUtils.degToRad(api.camera.fov) / 2);
       const a = Math.max(0.4, api.camera.aspect || 1);
-      const d = Math.max((size.x / 2) / (t * a), (size.z / 2) / t) * 1.25;
+      const d = Math.max((size.x / 2) / (t * a), (size.z / 2 + 5.4) / t) * 1.03;
       api.camera.position.set(0, d, 0.001);
       api.controls.target.set(0, 0, 0);
       api.controls.update();
@@ -526,6 +536,7 @@ export default {
 
     const v3 = makeViewer(ctx, f3.stage, {
       camera: [0, 0, 110], minDistance: 20, maxDistance: 400,
+      bloom: { strength: 0.16, threshold: 1.3 },   // no DOF here: the highlight labels are sprites
       async build(api) {
         await drawTrna(api);
         api.hover(() => slabs3, hit => {
@@ -562,7 +573,7 @@ export default {
         const p = pairedIdx.get(i);
         return C.set(!p ? '#55646f' : p.kind === 'WC' ? PAL.accent : PAL.warn).clone();
       };
-      const cart = nucleicCartoon(trnaRes, { colorFn, radius: 0.62 });
+      const cart = nucleicCartoon(trnaRes, { colorFn, radius: 0.86, slabWidth: 3.1, slabThick: 0.8, detail: 'hero' });
       inner3.add(cart);
       slabs3 = [];
       cart.traverse(o => { if (o.userData.res) slabs3.push(o); });
@@ -590,7 +601,7 @@ export default {
       if (highlight3 === 'tertiary') mk([19, 56], PAL.accent2, 'G19·C56');
 
       api.scene.add(g3);
-      frameGroup(api, g3, 1.06);
+      frameGroup(api, g3, 1.02);
       stats3();
     }
 
@@ -651,6 +662,7 @@ export default {
 
     const v4 = makeViewer(ctx, f4.stage, {
       camera: [0, 0, 110], minDistance: 20, maxDistance: 400,
+      dof: { aperture: 0.00022, maxblur: 0.003 }, bloom: { strength: 0.18, threshold: 1.3 },
       async build(api) {
         await drawRiboswitch(api);
         api.hover(() => g4 ? g4.children.filter(o => o.userData.res) : [], hit => {
@@ -694,21 +706,21 @@ export default {
         if (colorMode4 === 'ends') return C.set(endOf.get(r.resSeq) === 'pyr' ? PAL.accent3 : PAL.warn).clone();
         return C.set(PAL.accent).clone();
       };
-      g4.add(nucleicCartoon(rsRes, { colorFn, radius: 0.55 }));
+      g4.add(nucleicCartoon(rsRes, { colorFn, radius: 0.82, slabWidth: 3.0, slabThick: 0.8, detail: 'hero' }));
 
       if (showLig) {
-        const sph = new THREE.SphereGeometry(1, 12, 10);
+        const sph = new THREE.SphereGeometry(1, 22, 16);
         TPP.forEach((a, i) => {
-          const m = new THREE.Mesh(sph, mat(ELCOL[a[4]] || 0x9fb3c2, { rough: 0.3, emissive: ELCOL[a[4]] || 0x9fb3c2, emissiveIntensity: 0.18 }));
+          const m = new THREE.Mesh(sph, mat(ELCOL[a[4]] || 0x9fb3c2, { rough: 0.24, metal: 0.05, physical: true, clearcoat: 0.7, emissive: ELCOL[a[4]] || 0x9fb3c2, emissiveIntensity: 0.16 }));
           m.position.copy(ligPos[i]);
-          m.scale.setScalar(a[4] === 'C' ? 1.0 : 1.15);
+          m.scale.setScalar(a[4] === 'C' ? 1.35 : 1.5);
           g4.add(m);
         });
         for (let i = 0; i < ligPos.length; i++) for (let j = i + 1; j < ligPos.length; j++) {
           const d = ligPos[i].distanceTo(ligPos[j]);
           if (d > 1.95) continue;
           const dir = ligPos[j].clone().sub(ligPos[i]);
-          const b = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, d, 7, 1), mat(0xcbd7e2, { rough: 0.35 }));
+          const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.48, Math.max(0.01, d - 0.96), 2, 12), mat(0xcbd7e2, { rough: 0.25, metal: 0.05, physical: true, clearcoat: 0.6 }));
           b.position.copy(ligPos[i]).add(ligPos[j]).multiplyScalar(0.5);
           b.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
           g4.add(b);
@@ -724,7 +736,7 @@ export default {
           }
           if (!best) continue;
           const dir = bl.clone().sub(best);
-          const m = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, dir.length(), 5, 1), mat(0x8fa2b2, { rough: 0.5, transparent: true, opacity: 0.7 }));
+          const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, Math.max(0.01, dir.length() - 0.3), 2, 10), mat(0x8fa2b2, { rough: 0.35, metal: 0.03, physical: true, clearcoat: 0.4, transparent: true, opacity: 0.75 }));
           m.position.copy(best).add(bl).multiplyScalar(0.5);
           m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
           g4.add(m);
@@ -732,7 +744,7 @@ export default {
       }
 
       api.scene.add(g4);
-      frameGroup(api, g4, 1.1);
+      frameGroup(api, g4, 1.03);
       const near = [...minDist.entries()].filter(([, d]) => d < 4.5);
       const pyrN = near.filter(([n]) => endOf.get(n) === 'pyr');
       out4.set(

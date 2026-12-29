@@ -4,6 +4,27 @@ import {
 } from '../kit.js';
 import { buildHelix } from '../lib/helix.js';
 
+/* A closed irregular surface: one sphere pushed out by a few angular gaussians.
+   A protein drawn as a perfect ball is the most primitive-looking thing in a figure,
+   and a lumpy closed surface costs the same to draw. */
+function blobGeometry(THREE, radius, bumps = [], squash = [1, 1, 1], seg = 40) {
+  const geo = new THREE.SphereGeometry(radius, seg, Math.round(seg * 0.7));
+  const pos = geo.attributes.position;
+  const v = new THREE.Vector3(), n = new THREE.Vector3();
+  const bs = bumps.map(b => ({ dir: new THREE.Vector3(...b.dir).normalize(), amp: b.amp, s: b.s }));
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    n.copy(v).normalize();
+    let f = 1;
+    for (const b of bs) { const d = n.angleTo(b.dir); f += b.amp * Math.exp(-(d * d) / (2 * b.s * b.s)); }
+    v.multiplyScalar(f);
+    pos.setXYZ(i, v.x * squash[0], v.y * squash[1], v.z * squash[2]);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+const wet = (color, o = {}) => mat(color, { rough: 0.3, metal: 0.04, physical: true, clearcoat: 0.6, ...o });
+
 const N = 72;                 // base pairs in the fork model
 const DX = 1.13;              // world units per bp (helix builder rise)
 const xOf = i => (i - (N - 1) / 2) * DX;
@@ -45,7 +66,7 @@ export default {
 
     const parts = {};
     const v1 = makeViewer(ctx, f1.stage, {
-      camera: [0, 0, 60],
+      camera: [0, 0, 60], exposure: 1.2, bloom: { strength: 0.13, threshold: 1.9 },
       build(api) { buildFork(api); },
       tick(api, dt) { stepFork(api, dt); }
     });
@@ -69,11 +90,15 @@ export default {
       });
       parts.clip = clip;
 
-      const beadGeo = new THREE.SphereGeometry(0.42, 10, 8);
+      /* Fatter beads, and one material per colour rather than one per bead: there are
+         nearly three hundred of them and they are all lit by the same probe. */
+      const beadGeo = new THREE.SphereGeometry(0.52, 12, 9);
+      const beadMat = {};
+      const bm = color => (beadMat[color] ||= wet(color, { rough: 0.26, clearcoat: 0.7 }));
       const mkBeads = (color) => {
         const ms = [];
         for (let i = 0; i < N; i++) {
-          const m = new THREE.Mesh(beadGeo, mat(color, { rough: 0.35 }));
+          const m = new THREE.Mesh(beadGeo, bm(color));
           m.visible = false;
           sc.add(m); ms.push(m);
         }
@@ -82,8 +107,8 @@ export default {
       /* single-stranded templates after the fork has passed */
       const topT = [], botT = [];
       for (let i = 0; i < N; i++) {
-        const a = new THREE.Mesh(beadGeo, mat(BASE_COLOR[seq[i]] || PAL.N, { rough: 0.35 }));
-        const b = new THREE.Mesh(beadGeo, mat(BASE_COLOR[COMPLEMENT[seq[i]]] || PAL.N, { rough: 0.35 }));
+        const a = new THREE.Mesh(beadGeo, bm(BASE_COLOR[seq[i]] || PAL.N));
+        const b = new THREE.Mesh(beadGeo, bm(BASE_COLOR[COMPLEMENT[seq[i]]] || PAL.N));
         a.visible = b.visible = false;
         sc.add(a, b); topT.push(a); botT.push(b);
       }
@@ -92,26 +117,37 @@ export default {
 
       /* nick markers between finished fragments */
       const nicks = [];
+      const nickGeo = new THREE.SphereGeometry(0.34, 14, 10);
+      const nickMat = wet(0xffffff, { rough: 0.5, clearcoat: 0.5 });
       for (let k = 0; k * FRAG < N; k++) {
-        const m = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), mat(0xffffff, { rough: 0.9 }));
+        const m = new THREE.Mesh(nickGeo, nickMat);
         m.visible = false; sc.add(m); nicks.push(m);
       }
 
-      /* proteins */
-      const helicase = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.75, 10, 24), mat(0xffb02e, { rough: 0.45 }));
+      /* proteins: moulded lumps, not balls, and a helicase ring with enough radial
+         segments that it does not facet under the reflection probe */
+      const helicase = new THREE.Mesh(new THREE.TorusGeometry(2.3, 1.0, 14, 32),
+        wet(0xffb02e, { rough: 0.28, clearcoat: 0.7 }));
       helicase.rotation.y = Math.PI / 2;
-      const leadPol = new THREE.Mesh(new THREE.SphereGeometry(1.6, 16, 12), mat(0x7aa2ff, { rough: 0.45 }));
-      const lagPol = new THREE.Mesh(new THREE.SphereGeometry(1.6, 16, 12), mat(0xff4fa3, { rough: 0.45 }));
-      const primase = new THREE.Mesh(new THREE.SphereGeometry(1.0, 12, 10), mat(0xc678ff, { rough: 0.5 }));
+      const polGeo = blobGeometry(THREE, 2.1, [
+        { dir: [0, 1, 0.3], amp: 0.22, s: 0.45 },
+        { dir: [-0.8, -0.4, 0.5], amp: 0.18, s: 0.4 },
+        { dir: [0.6, -0.5, -0.5], amp: -0.14, s: 0.4 }      // the cleft the template runs through
+      ], [1.05, 0.95, 1], 28);
+      const leadPol = new THREE.Mesh(polGeo, wet(0x7aa2ff, { rough: 0.28, clearcoat: 0.7 }));
+      const lagPol = new THREE.Mesh(polGeo, wet(0xff4fa3, { rough: 0.28, clearcoat: 0.7 }));
+      const primase = new THREE.Mesh(blobGeometry(THREE, 1.35, [
+        { dir: [0.3, 1, 0], amp: 0.2, s: 0.5 }
+      ], [1, 1, 1], 24), wet(0xc678ff, { rough: 0.3, clearcoat: 0.6 }));
       sc.add(helicase, leadPol, lagPol, primase);
 
-      const l1 = label('leading strand', { color: '#7aa2ff', size: 2.4 }); l1.position.set(-14, 9.5, 0);
-      const l2 = label('lagging strand', { color: '#ff4fa3', size: 2.4 }); l2.position.set(-14, -9.5, 0);
-      const l3 = label('parental duplex', { color: PAL.ink2, size: 2.2 }); l3.position.set(22, 6.5, 0);
+      const l1 = label('leading strand', { color: '#7aa2ff', size: 2.4 }); l1.position.set(-27, 10.6, 0);
+      const l2 = label('lagging strand', { color: '#ff4fa3', size: 2.4 }); l2.position.set(-27, -11.2, 0);
+      const l3 = label('parental duplex', { color: PAL.ink2, size: 2.2 }); l3.position.set(24, 7.4, 0);
       sc.add(l1, l2, l3);
 
       Object.assign(parts, { outer, helix, topT, botT, leadNew, lagNew, nicks, helicase, leadPol, lagPol, primase, seq });
-      fitView(api, 29, 88);
+      fitView(api, 25, 85, 1.0);
     }
 
     const sepOf = d => 7.2 * (1 - Math.exp(-d / 7));   // strand separation behind the fork
@@ -180,7 +216,10 @@ export default {
       parts.helicase.position.set(xf, 0, 0);
       parts.helicase.rotation.x += dt * 4;
       parts.leadPol.position.set(xOf(Math.min(N - 1, fi - 2)), sepOf(2) - 0.6, 0);
-      const lagTip = Math.max(0, lagStart + Math.max(0, FRAG - (fi - (lagStart + FRAG)) * 1.7));
+      /* clamped to behind the fork: without this the lagging polymerase crosses the
+         axis and sits above the leading strand whenever a fragment has just been primed */
+      const lagTip = Math.min(Math.max(0, fi - 1),
+        Math.max(0, lagStart + Math.max(0, FRAG - (fi - (lagStart + FRAG)) * 1.7)));
       parts.lagPol.position.set(xOf(Math.min(N - 1, lagTip)), -sepOf(fi - lagTip) - 0.6, 0);
       const primePhase = (fi % FRAG) / FRAG;
       parts.primase.visible = primePhase < 0.35;

@@ -1,6 +1,6 @@
 import {
   el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout,
-  canvas2d, quiz, mat, label, rng, gauss, PAL, THREE
+  canvas2d, quiz, mat, label, rng, gauss, showcase, contactShadow, PAL, THREE
 } from '../kit.js';
 
 /* ---------- marks ---------- */
@@ -60,15 +60,83 @@ export default {
   questions: ['What is actually inherited besides sequence?', 'Why do CpG islands matter?', 'Are histone marks a code?', 'How can methylation tell your age?'],
 
   async render(root, ctx) {
+    /* ============ 0. hero showcase: the two surfaces a mark sits on ======== */
+    {
+      const A = {};
+      let G = null;
+      const at = k => () => A[k] || new THREE.Vector3();
+      const only = (...keys) => api => {
+        if (!G) return;
+        Object.entries(G).forEach(([k, g]) => { g.visible = keys.includes(k); });
+      };
+
+      const sc = showcase(ctx, {
+        kicker: 'The layer on top of the sequence',
+        title: 'Where an epigenetic mark is actually written',
+        lede: 'A stretch of chromatin at molecular scale: the DNA duplex as a 2 nm tube, wrapped about 1.65 times around each 11 nm histone core. Every mark in this chapter is a small chemical group added to one of two surfaces you can see here — the DNA itself, or a histone tail. Scroll to put them on.',
+        viewer: {
+          camera: [-47, 31, 114], target: [7, 2, 0], envTint: 'warm',
+          dof: { aperture: 0.00024, maxblur: 0.0032 },
+          bloom: { strength: 0.22, threshold: 1.15 },
+          minDistance: 16, maxDistance: 320,
+          build(api) { G = buildFibre(api, A); }
+        },
+        steps: [
+          {
+            title: 'Two surfaces, one fibre',
+            body: 'The orange tube is the double helix; each green disc is a <strong>nucleosome core</strong> — an octamer of histones with about 147 bp of DNA wound round it. Between cores runs <strong>linker DNA</strong>, typically 20–60 bp. The pale strands reaching out of each core are the <strong>histone tails</strong>, and they are where most of the marks go.',
+            camera: [-47, 31, 114], target: [7, 2, 0],
+            onEnter: only(),
+            pins: () => [
+              { at: at('core'), label: 'Nucleosome core', detail: '~147 bp wrapped 1.65 turns', tone: '1' },
+              { at: at('linker'), label: 'Linker DNA', detail: '20–60 bp between cores', tone: '4' },
+              { at: at('tail'), label: 'Histone tail', detail: 'sticks out of the core, unstructured', tone: '3' }
+            ]
+          },
+          {
+            title: 'A methyl group on the DNA itself',
+            body: 'The first layer is written on cytosine, almost always where a C is followed by a G. About <strong>70–80%</strong> of the ~28 million CpGs in a human genome carry one at any time. It does not change base pairing, so a methylated C still reads as C — which is why measuring it needs bisulfite conversion or a nanopore.',
+            camera: [-19, 13, 54], target: [-30, -7, 4],
+            onEnter: only('me'),
+            pins: () => [
+              { at: at('me'), label: 'Me · 5-methylcytosine', detail: 'added at the 5-carbon of C in a CpG', tone: '1' },
+              { at: at('linkerCpG'), label: 'Me · and ~28 million more', detail: '70–80% of human CpGs carry one at any time', tone: '3' }
+            ]
+          },
+          {
+            title: 'An acetyl group on a histone tail',
+            body: 'The second layer is written on the tails: acetylation, several kinds of methylation, phosphorylation and more, at named residues. Acetylation neutralises the tail\'s positive charge, loosening its grip on the DNA\'s backbone — which is why <strong>H3K27ac</strong> is the single best marker of an enhancer that is firing right now.',
+            camera: [8, 28, 38], target: [-4.5, 6, -2],
+            onEnter: only('me', 'ac'),
+            pins: () => [
+              { at: at('ac'), label: 'Ac · H3K27ac', detail: 'active enhancer — this element is firing', tone: '4' },
+              { at: at('core'), label: 'Loosened contact', detail: 'acetyl cancels the tail\'s positive charge', tone: '1' }
+            ]
+          },
+          {
+            title: 'Methyl on a tail can mean the opposite',
+            body: 'Methylation of a tail does not loosen anything; what it does is create a <em>binding site</em>. <strong>H3K27me3</strong> is read by Polycomb, <strong>H3K9me3</strong> by HP1, and each reader recruits the writer of the same mark — the self-propagating loop that lets a repressed domain copy itself through division. Same chemical group, opposite meaning to the one on the DNA.',
+            camera: [-2, 19, 80], target: [2, 3, 0],
+            onEnter: only('me', 'ac', 'k27', 'k9'),
+            pins: () => [
+              { at: at('k27'), label: 'Me3 · H3K27me3', detail: 'Polycomb repression — reversible', tone: '2' },
+              { at: at('k9'), label: 'Me3 · H3K9me3', detail: 'constitutive heterochromatin — stable', tone: '3' }
+            ]
+          }
+        ]
+      });
+      root.append(sc.root);
+    }
+
     /* ================= 1. methylation ================= */
-    const s1 = el('section', { class: 'band' });
+    const s1 = el('section', { class: 'band', style: 'padding-top:0' });
     const w1 = el('div', { class: 'wrap' });
     s1.append(w1);
     w1.append(el('div', { class: 'prose' },
       el('h2', { text: 'Two layers of annotation' }),
       el('p', { html: 'The first layer is written on the DNA itself. In mammals a methyl group can be added to the 5-carbon of cytosine, almost always where a C is immediately followed by a G — a <strong>CpG dinucleotide</strong>. About 70–80% of the ~28 million CpGs in a human genome are methylated at any time. Methylation does not change base pairing, so a methylated C still reads as C in sequencing — which is why measuring it needs a chemical trick such as bisulfite conversion, or direct detection on a nanopore.' }),
       el('p', { html: 'CpG is rare in the genome (about a fifth of the expected frequency) precisely <em>because</em> it is methylated: methyl-C deaminates to T, so methylated CpGs have been eroding into TpGs over evolutionary time. The exception is <strong>CpG islands</strong> — CpG-dense stretches, typically a few hundred base pairs, found at roughly 60–70% of human promoters, and normally kept unmethylated. Methylating a CpG island promoter is a reliable way to silence the gene, and is how tumour suppressors are switched off in many cancers without any mutation at all.' }),
-      el('p', { html: 'The second layer is written on the histone tails that stick out of each nucleosome: acetylation, several kinds of methylation, phosphorylation and more, at specific residues. These are placed by <em>writers</em>, removed by <em>erasers</em>, and recognised by <em>readers</em> — protein domains that bind a specific modified residue and recruit other machinery. The marks correlate strongly enough with function to be used as a map of the genome:' })));
+      el('p', { html: 'The marks on the histone tails are placed by <em>writers</em>, removed by <em>erasers</em>, and recognised by <em>readers</em> — protein domains that bind a specific modified residue and recruit other machinery. There are dozens of them, at named residues, and they correlate strongly enough with function to be used as a map of the genome:' })));
 
     w1.append(el('div', { class: 'tablewrap' },
       el('table', { class: 'stack' },
@@ -100,8 +168,8 @@ export default {
 
     const NSPACE = 2.6;
     const nucX = i => (i - (NUC - 1) / 2) * NSPACE;
-    const nucY = i => Math.sin(i * 0.36) * 6.0;
-    const nucZ = i => Math.cos(i * 0.29) * 3.2;
+    const nucY = i => Math.sin(i * 0.36) * 9.5;
+    const nucZ = i => Math.cos(i * 0.29) * 5.0;
 
     makeViewer(ctx, f1.stage, {
       camera: [0, 0, 80], minDistance: 14, maxDistance: 300,
@@ -109,28 +177,34 @@ export default {
         // linker DNA path
         const pts = [];
         for (let i = 0; i < NUC; i++) pts.push(new THREE.Vector3(nucX(i), nucY(i), nucZ(i)));
+        const fibreMat = mat(0x7d94a2, { rough: 0.3, metal: 0.05, physical: true, clearcoat: 0.6 });
+        const fibreCurve = new THREE.CatmullRomCurve3(pts);
         fibre = new THREE.Mesh(
-          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), NUC * 6, 0.22, 8, false),
-          mat(0x55707f, { rough: 0.6 }));
+          new THREE.TubeGeometry(fibreCurve, NUC * 10, 0.55, 14, false), fibreMat);
         api.scene.add(fibre);
+        // a tube has open ends; cap them so the fibre does not read as cut pipe
+        [0, 1].forEach(u => {
+          const c = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 10), fibreMat);
+          c.position.copy(fibreCurve.getPointAt(u)); api.scene.add(c);
+        });
 
-        const discGeo = new THREE.CylinderGeometry(1.5, 1.5, 1.5, 20);
+        const discGeo = roundedDisc(2.0, 2.0, 0.45, 36);
         for (let i = 0; i < NUC; i++) {
-          const m = new THREE.Mesh(discGeo, mat(MARK.none.c, { rough: 0.45 }));
+          const m = new THREE.Mesh(discGeo, mat(MARK.none.c, { rough: 0.22, metal: 0.05, physical: true, clearcoat: 0.8 }));
           m.position.set(nucX(i), nucY(i), nucZ(i));
           m.rotation.z = Math.PI / 2;
           m.rotation.x = i * 0.5;
           m.userData.i = i;
           api.scene.add(m); nucs.push(m);
         }
-        const lolliGeo = new THREE.SphereGeometry(0.42, 10, 8);
-        const stemGeo = new THREE.CylinderGeometry(0.07, 0.07, 1.4, 6);
+        const lolliGeo = new THREE.SphereGeometry(0.62, 20, 15);
+        const stemGeo = new THREE.CapsuleGeometry(0.15, 1.3, 6, 12);
         for (let i = 0; i < NUC; i++) {
           const g = new THREE.Group();
-          const head = new THREE.Mesh(lolliGeo, mat(0xffffff, { rough: 0.3 }));
-          head.position.y = 2.6;
-          const st = new THREE.Mesh(stemGeo, mat(0x55707f, { rough: 0.7 }));
-          st.position.y = 1.9;
+          const head = new THREE.Mesh(lolliGeo, mat(0xffffff, { rough: 0.16, metal: 0.05, physical: true, clearcoat: 0.85 }));
+          head.position.y = 3.0;
+          const st = new THREE.Mesh(stemGeo, mat(0x7d94a2, { rough: 0.5, metal: 0.04 }));
+          st.position.y = 2.1;
           g.add(st, head);
           g.position.set(nucX(i) + NSPACE / 2, nucY(i), nucZ(i));
           g.userData = { i, head };
@@ -139,7 +213,7 @@ export default {
         // gene / element labels
         const addLab = (txt, i, col) => {
           const l = label(txt, { color: col, size: 2.2 });
-          l.position.set(nucX(i), -11.5, nucZ(i));
+          l.position.set(nucX(i), -16.5, nucZ(i));
           api.scene.add(l);
         };
         addLab('gene A', 9, PAL.ink2);
@@ -153,7 +227,7 @@ export default {
           return `nucleosome ${i + 1}\n${MARK[st.marks(i)].t}\nCpG methylation ≈ ${(st.meth(i) * 100).toFixed(0)}%\n${st.open(i) ? 'accessible (ATAC peak)' : 'closed'}`;
         });
         paint();
-        fitView(api, 30, NUC * NSPACE + 8);
+        fitView(api, 36, NUC * NSPACE + 13, 1.02);
       }
     });
 
@@ -216,34 +290,42 @@ export default {
     let sites = new Array(SITES).fill(1);
     let r2 = rng(2024);
     let rows = [];                       // {group, heads[]}
+    let api2 = null;                     // kept so the view can refit as rows pile up
     const out2 = readout();   /* shown under the figure: the stack fills the stage */
     let scene2 = null;
 
     makeViewer(ctx, f2.stage, {
       camera: [0, 0, 70], minDistance: 18, maxDistance: 220, noPan: false,
       build(api) {
-        scene2 = api.scene;
+        scene2 = api.scene; api2 = api;
         drawRow(api, 0, sites, true);
-        fitView(api, 46, 62);
+        refit();
         refresh2();
       }
     });
+
+    /* the stack grows from one row to six, so pull the camera back as it does
+       rather than framing six rows' worth of empty space from the start */
+    function refit() {
+      if (!api2) return;
+      fitView(api2, Math.max(15, (rows.length - 1) * 7 + 9), 72, 1.02);
+    }
 
     const rowGeoCache = {};
     function drawRow(api, g, state, parental) {
       const grp = new THREE.Group();
       const len = SITES * 2.0;
-      const strandGeo = rowGeoCache.strand || (rowGeoCache.strand = new THREE.CylinderGeometry(0.2, 0.2, len, 8));
-      const top = new THREE.Mesh(strandGeo, mat(parental ? PAL.accent : 0x7aa2ff, { rough: 0.5 }));
-      top.rotation.z = Math.PI / 2; top.position.y = 0.9;
-      const bot = new THREE.Mesh(strandGeo, mat(g === 0 ? PAL.accent : 0x7aa2ff, { rough: 0.5 }));
-      bot.rotation.z = Math.PI / 2; bot.position.y = -0.9;
+      const strandGeo = rowGeoCache.strand || (rowGeoCache.strand = new THREE.CapsuleGeometry(0.34, len, 8, 18));
+      const top = new THREE.Mesh(strandGeo, mat(parental ? PAL.accent : 0x7aa2ff, { rough: 0.24, metal: 0.05, physical: true, clearcoat: 0.7 }));
+      top.rotation.z = Math.PI / 2; top.position.y = 1.0;
+      const bot = new THREE.Mesh(strandGeo, mat(g === 0 ? PAL.accent : 0x7aa2ff, { rough: 0.24, metal: 0.05, physical: true, clearcoat: 0.7 }));
+      bot.rotation.z = Math.PI / 2; bot.position.y = -1.0;
       grp.add(top, bot);
-      const headGeo = rowGeoCache.head || (rowGeoCache.head = new THREE.SphereGeometry(0.42, 10, 8));
+      const headGeo = rowGeoCache.head || (rowGeoCache.head = new THREE.SphereGeometry(0.62, 20, 15));
       const heads = [];
       for (let i = 0; i < SITES; i++) {
         const h = new THREE.Mesh(headGeo, mat(0xffffff, { rough: 0.3 }));
-        h.position.set((i - (SITES - 1) / 2) * 2.0, 2.0, 0);
+        h.position.set((i - (SITES - 1) / 2) * 2.0, 2.3, 0);
         grp.add(h); heads.push(h);
       }
       grp.position.y = 0;
@@ -261,8 +343,8 @@ export default {
         h.material = state[i] ? headOn : headOff;
       });
     }
-    const headOn = mat(0xffffff, { rough: 0.25 });
-    const headOff = mat(0x3a4854, { rough: 0.6 });
+    const headOn = mat(0xffffff, { rough: 0.14, metal: 0.05, physical: true, clearcoat: 0.85 });
+    const headOff = mat(0x3a4854, { rough: 0.55, metal: 0.03 });
 
     function divide() {
       gen++;
@@ -271,6 +353,7 @@ export default {
         return r2() < deNovo ? 1 : 0;               // de novo
       });
       drawRow({ scene: scene2, controls: null }, gen, sites, false);
+      refit();
       refresh2();
     }
     function refresh2() {
@@ -292,7 +375,7 @@ export default {
           button('Reset', () => {
             rows.forEach(r => scene2.remove(r.grp)); rows = [];
             gen = 0; sites = new Array(SITES).fill(1); r2 = rng(2024);
-            drawRow({ scene: scene2 }, 0, sites, true); refresh2();
+            drawRow({ scene: scene2 }, 0, sites, true); refit(); refresh2();
           }))));
 
     /* ================= 4. epigenetic clock ================= */
@@ -383,3 +466,175 @@ export default {
     root.append(s1, s2, s3, s4);
   }
 };
+/* ---------------------------------------------------------------------------
+   Hero scene: a short stretch of chromatin fibre, drawn at molecular-
+   illustration scale. 1 world unit = 1 nm: the nucleosome core is an 11 nm
+   disc, the DNA duplex a 2 nm tube wrapped 1.65 times around it, and the
+   linkers between cores are the ~20–60 bp of free DNA.
+--------------------------------------------------------------------------- */
+const NUCS = 5, SPACING = 21, DISC_R = 6.2, DISC_H = 5.8, WRAP_R = 6.9;
+
+/* a cylinder with a properly rounded rim — a flat-ended one is the clearest
+   tell of an untouched primitive under the reflective probe */
+function roundedDisc(r, h, bev = 1.1, seg = 56) {
+  const pts = [], hh = h / 2, n = 7;
+  // a few rings across the flat face, so the cap shades instead of reading as a hole
+  for (let i = 0; i < 4; i++) pts.push(new THREE.Vector2(0.001 + (i / 4) * (r - bev), hh));
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * Math.PI / 2;
+    pts.push(new THREE.Vector2(r - bev + Math.sin(a) * bev, hh - bev + Math.cos(a) * bev));
+  }
+  for (let i = n; i >= 0; i--) {
+    const a = (i / n) * Math.PI / 2;
+    pts.push(new THREE.Vector2(r - bev + Math.sin(a) * bev, -hh + bev - Math.cos(a) * bev));
+  }
+  for (let i = 4; i >= 0; i--) pts.push(new THREE.Vector2(0.001 + (i / 4) * (r - bev), -hh));
+  return new THREE.LatheGeometry(pts, seg);
+}
+
+/* the fibre: nucleosome centres on a gentle arc, each disc tilted a little */
+function fibreLayout() {
+  const out = [];
+  for (let i = 0; i < NUCS; i++) {
+    const f = i - (NUCS - 1) / 2;
+    const centre = new THREE.Vector3(f * SPACING, f * 6.5 + Math.sin(i * 1.05) * 2.6, Math.cos(i * 0.8) * 5.0);
+    const axis = new THREE.Vector3(Math.sin(i * 1.4) * 0.5, 1, Math.cos(i * 1.15) * 0.5).normalize();
+    const u = new THREE.Vector3(1, 0, 0).sub(axis.clone().multiplyScalar(axis.x)).normalize();
+    const v = new THREE.Vector3().crossVectors(axis, u);
+    out.push({ centre, axis, u, v });
+  }
+  return out;
+}
+
+/* the DNA path: 1.65 left-handed turns around each core, straight in between.
+   The linkers carry explicit intermediate points — a Catmull-Rom spline left to
+   bridge two helices on its own bows out into a loop far wider than the core. */
+function dnaPath(sites) {
+  const turns = 1.65, pitch = 2.9, steps = 30;
+  const segs = sites.map(s => {
+    const seg = [];
+    for (let t = 0; t <= steps; t++) {
+      const f = t / steps - 0.5;
+      const a = -f * turns * Math.PI * 2;
+      seg.push(s.centre.clone()
+        .addScaledVector(s.u, Math.cos(a) * WRAP_R)
+        .addScaledVector(s.v, Math.sin(a) * WRAP_R)
+        .addScaledVector(s.axis, f * turns * pitch));
+    }
+    return seg;
+  });
+  const tanOut = seg => seg[seg.length - 1].clone().sub(seg[seg.length - 2]).normalize();
+  const tanIn = seg => seg[0].clone().sub(seg[1]).normalize();
+  const pts = [];
+  const head = segs[0];
+  pts.push(head[0].clone().addScaledVector(tanIn(head), 17), head[0].clone().addScaledVector(tanIn(head), 8));
+  segs.forEach((seg, i) => {
+    pts.push(...seg);
+    const next = segs[i + 1];
+    if (!next) return;
+    const e = seg[seg.length - 1], s0 = next[0];
+    const a = e.clone().addScaledVector(tanOut(seg), 2.6);
+    const b = s0.clone().addScaledVector(tanIn(next), 2.6);
+    pts.push(a, a.clone().lerp(b, 0.35), a.clone().lerp(b, 0.65), b);
+  });
+  const tail = segs[segs.length - 1];
+  const e = tail[tail.length - 1];
+  pts.push(e.clone().addScaledVector(tanOut(tail), 8), e.clone().addScaledVector(tanOut(tail), 17));
+  return new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.35);
+}
+
+function buildFibre(api, A) {
+  const S = api.scene;
+  S.fog = new THREE.FogExp2(0x070a0e, 0.0042);
+  const sites = fibreLayout();
+  const curve = dnaPath(sites);
+
+  /* the duplex: one thick, clearcoated tube through the whole stretch */
+  const dnaMat = mat(0xe07a2f, { rough: 0.22, metal: 0.05, physical: true, clearcoat: 0.85 });
+  const dna = new THREE.Mesh(new THREE.TubeGeometry(curve, 1400, 1.05, 16, false), dnaMat);
+  S.add(dna);
+  const capGeo = new THREE.SphereGeometry(1.05, 16, 12);
+  [0, 1].forEach(u => {
+    const c = new THREE.Mesh(capGeo, dnaMat);
+    c.position.copy(curve.getPointAt(u)); S.add(c);
+  });
+
+  /* the cores */
+  const coreGeo = roundedDisc(DISC_R, DISC_H);
+  const coreMat = mat(0x3fbf74, { rough: 0.2, metal: 0.05, physical: true, clearcoat: 0.9 });
+  const tailMat = mat(0x8ddcae, { rough: 0.35, metal: 0.03, physical: true, clearcoat: 0.5 });
+  const tails = [];                       // {pos, dir} tips, for the mark badges
+  sites.forEach((s, i) => {
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    core.position.copy(s.centre);
+    core.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), s.axis);
+    S.add(core);
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + i * 0.7;
+      const out = s.u.clone().multiplyScalar(Math.cos(a)).addScaledVector(s.v, Math.sin(a)).normalize();
+      const up = s.axis.clone().multiplyScalar(k % 2 ? 1 : -1);
+      const p0 = s.centre.clone().addScaledVector(out, DISC_R * 0.86).addScaledVector(up, DISC_H * 0.3);
+      const p1 = p0.clone().addScaledVector(out, 3.4).addScaledVector(up, 2.6);
+      const p2 = p1.clone().addScaledVector(out, 2.2).addScaledVector(up, 3.4);
+      const t = new THREE.Mesh(
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3([p0, p1, p2]), 24, 0.72, 12, false), tailMat);
+      S.add(t);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.72, 14, 10), tailMat);
+      tip.position.copy(p2); S.add(tip);
+      tails.push({ i, k, pos: p2.clone(), dir: p2.clone().sub(p1).normalize() });
+    }
+  });
+
+  /* ---- the marks, each a small bead sitting on what it modifies ---- */
+  const beadGeo = new THREE.SphereGeometry(1.25, 20, 16);
+  const group = () => { const g = new THREE.Group(); g.visible = false; S.add(g); return g; };
+  const G = { me: group(), ac: group(), k27: group(), k9: group() };
+
+  const put = (g, p, colour) => {
+    const m = new THREE.Mesh(beadGeo, mat(colour, {
+      rough: 0.16, metal: 0.04, physical: true, clearcoat: 0.9,
+      emissive: colour, emissiveIntensity: 0.22
+    }));
+    m.position.copy(p); g.add(m); return m;
+  };
+
+  /* CpG methylation sits on the duplex itself. Put the beads on the free linker
+     DNA, where they are visible, rather than buried in a wrap. */
+  const linkerU = [];
+  for (let u = 0.02; u < 0.99; u += 0.004) {
+    const q = curve.getPointAt(u);
+    if (Math.abs(q.x) < 46 && sites.every(s => q.distanceTo(s.centre) > 9.2)) linkerU.push(u);
+  }
+  const meAt = [];
+  for (let i = 0; i < linkerU.length; i += 3) meAt.push(linkerU[i]);
+  meAt.forEach((u, i) => {
+    const p = curve.getPointAt(u);
+    const n = curve.getTangentAt(u);
+    const off = new THREE.Vector3(0, 1, 0).cross(n).normalize().multiplyScalar(1.45)
+      .add(new THREE.Vector3(0, 0.95, 0));
+    const m = put(G.me, p.clone().add(off), 0xffffff);
+    if (i === 1) A.me = m.position.clone();
+    if (i === 0) A.linkerCpG = m.position.clone();
+  });
+  /* histone marks sit on the tails */
+  tails.forEach((t, n) => {
+    if (t.i === 2) { const m = put(G.ac, t.pos.clone().addScaledVector(t.dir, 1.2), 0xffd166); if (t.k === 1) A.ac = m.position.clone(); }
+    if (t.i === 1) { const m = put(G.k27, t.pos.clone().addScaledVector(t.dir, 1.2), 0xff4fa3); if (t.k === 0) A.k27 = m.position.clone(); }
+    if (t.i === 3) { const m = put(G.k9, t.pos.clone().addScaledVector(t.dir, 1.2), 0xc678ff); if (t.k === 2) A.k9 = m.position.clone(); }
+  });
+
+  /* anchors for the pins */
+  A.core = sites[2].centre.clone().addScaledVector(sites[2].axis, DISC_H * 0.62);
+  A.linker = curve.getPointAt(0.63);
+  A.tail = tails.find(t => t.i === 2 && t.k === 3).pos.clone();
+  A.duplex = curve.getPointAt(0.21);
+  A.core1 = sites[1].centre.clone();
+  A.core4 = sites[4].centre.clone();
+
+  const sh = contactShadow(70, { opacity: 0.4, squash: 0.45 });
+  sh.position.y = -16;
+  S.add(sh);
+
+  fitView(api, 46, 118, 1.02);
+  return G;
+}

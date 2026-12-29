@@ -1,10 +1,10 @@
 import {
-  el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout, canvas2d, quiz,
+  el, fig, makeViewer, slider, segmented, toggle, button, readout, canvas2d, quiz,
   PAL, THREE, rng
 } from '../kit.js';
 import {
-  loadStructure, contactMap, trace, ribbon, centerOf, radiusOf, COLOR_MODES,
-  nucleicCartoon, basePairs
+  loadStructure, contactMap, trace, ribbon, centerOf, COLOR_MODES,
+  nucleicCartoon, basePairs, fitObject
 } from '../lib/pdb.js';
 
 export default {
@@ -113,6 +113,8 @@ export default {
 
     const foldView = makeViewer(ctx, f2.stage, {
       camera: [0, 0, 90], minDistance: 10, maxDistance: 400,
+      dof: { aperture: 0.00032, maxblur: 0.0034 }, exposure: 1.06,
+      bloom: { strength: 0.13, radius: 0.55, threshold: 1.9 },
       async build(api) { await setupFold(api); },
       tick(api) {
         if (!running || !coords) return;
@@ -144,15 +146,14 @@ export default {
       resetChain();
       if (truthMesh) { foldView.api.scene.remove(truthMesh); dispose(truthMesh); }
       const c0 = centerOf(res);
-      truthMesh = trace(res, { colorFn: () => 0x7aa2ff, radius: 0.28 });
+      truthMesh = trace(res, { colorFn: () => 0x7aa2ff, radius: 0.34 });
       truthMesh.position.sub(c0);
       truthMesh.visible = showTruth;
       api.scene.add(truthMesh);
       trueCoords = res.map(r => r.atoms.CA.clone().sub(c0));
       report();
       updateChain(api);
-      const rad = radiusOf(res, c0);
-      fitView(api, rad * 2.4, rad * 2.4);
+      fitObject(api, api.scene, 1.08);
       mapCanvas.render();
       report();
     }
@@ -198,26 +199,38 @@ export default {
       coords.forEach(p => p.sub(c));
     }
 
+    /* One smooth swept tube rather than a string of cylinders: it rebuilds every
+       frame while the chain relaxes, and a single tube is both cheaper than 75
+       separate meshes and free of the stepped joints they showed at every residue. */
+    const CHAIN_MAT = new THREE.MeshPhysicalMaterial({
+      color: 0x2ee6c2, roughness: 0.3, metalness: 0.04,
+      clearcoat: 0.6, clearcoatRoughness: 0.28, envMapIntensity: 1.2
+    });
+    const CAP_GEO = new THREE.SphereGeometry(0.42, 16, 12);
     function updateChain(api) {
-      if (chainMesh) { api.scene.remove(chainMesh); dispose(chainMesh); }
+      if (chainMesh) { api.scene.remove(chainMesh); dispose(chainMesh, CHAIN_MAT, CAP_GEO); }
       const g = new THREE.Group();
       const draw = (showTruth && lastFit) ? lastFit.fit : coords;
-      const geo = new THREE.CylinderGeometry(0.34, 0.34, 1, 6, 1);
-      const matl = new THREE.MeshStandardMaterial({ color: 0x2ee6c2, roughness: 0.35 });
-      const up = new THREE.Vector3(0, 1, 0);
-      for (let i = 0; i < n - 1; i++) {
-        const a = draw[i], b = draw[i + 1];
-        const dir = new THREE.Vector3().subVectors(b, a);
-        const m = new THREE.Mesh(geo, matl);
-        m.scale.set(1, dir.length(), 1);
-        m.position.copy(a).add(b).multiplyScalar(0.5);
-        m.quaternion.setFromUnitVectors(up, dir.clone().normalize());
-        g.add(m);
+      const curve = new THREE.CatmullRomCurve3(draw.map(p => p.clone()));
+      g.add(new THREE.Mesh(
+        new THREE.TubeGeometry(curve, Math.max(24, n * 4), 0.42, 12, false), CHAIN_MAT));
+      for (const end of [draw[0], draw[draw.length - 1]]) {
+        const cap = new THREE.Mesh(CAP_GEO, CHAIN_MAT);
+        cap.position.copy(end);
+        g.add(cap);
       }
       api.scene.add(g);
       chainMesh = g;
     }
-    function dispose(g) { g.traverse(o => { o.geometry?.dispose?.(); const m = o.material; if (Array.isArray(m)) m.forEach(x => x.dispose?.()); else m?.dispose?.(); }); }
+    /* `keep` guards the shared material and cap geometry that updateChain reuses */
+    function dispose(g, ...keep) {
+      g.traverse(o => {
+        if (o.geometry && !keep.includes(o.geometry)) o.geometry.dispose?.();
+        const m = o.material;
+        if (Array.isArray(m)) m.forEach(x => { if (!keep.includes(x)) x.dispose?.(); });
+        else if (m && !keep.includes(m)) m.dispose?.();
+      });
+    }
 
     /* superposition + RMSD, mirror tested; returns the fitted copy too */
     function superpose(P, Q) {
@@ -327,7 +340,9 @@ export default {
     const mapCanvas = canvas2d(ctx, fMap.stage, (c, w, h) => {
       c.clearRect(0, 0, w, h);
       if (!cmap) return;
-      const S = Math.min(w, h) - 36, ox = (w - S) / 2, oy = (h - S) / 2;
+      // leave room under the square for the axis label rather than centring the
+      // square and then drawing the label past the bottom edge
+      const S = Math.min(w, h - 30), ox = (w - S) / 2, oy = 6;
       c.fillStyle = '#0b1016'; c.fillRect(ox, oy, S, S);
       const cell = S / n;
       for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
@@ -340,7 +355,7 @@ export default {
       c.globalAlpha = 1;
       c.strokeStyle = '#2a3744'; c.strokeRect(ox, oy, S, S);
       c.fillStyle = PAL.ink3; c.font = "500 11px 'IBM Plex Mono', monospace"; c.textAlign = 'center';
-      c.fillText(`residue j  (1…${n})`, ox + S / 2, oy + S + 20);
+      c.fillText(`residue j  (1…${n})`, ox + S / 2, oy + S + 19);
     });
 
     w2.append(el('div', { class: 'prose' },
@@ -378,7 +393,8 @@ export default {
     let triGroup = null;
     const triView = makeViewer(ctx, f3.stage, {
       camera: [0, 0, 40], minDistance: 12, maxDistance: 90,
-      build(api) { drawTri(api); fitView(api, 26, 34); }
+      exposure: 1.08, bloom: { strength: 0.12, radius: 0.5, threshold: 2.0 },
+      build(api) { drawTri(api); }
     });
     function drawTri(api) {
       if (!api) return;
@@ -399,13 +415,19 @@ export default {
       }
       const sphere = new THREE.SphereGeometry(1, 20, 16);
       [[i, '#2ee6c2', 'i'], [j, '#7aa2ff', 'j'], [k, ok ? '#ffb02e' : '#ff4d5e', 'k']].forEach(([p, col]) => {
-        const m = new THREE.Mesh(sphere, new THREE.MeshStandardMaterial({ color: col, roughness: 0.3 }));
-        m.position.copy(p); m.scale.setScalar(0.9); g.add(m);
+        const m = new THREE.Mesh(sphere, new THREE.MeshPhysicalMaterial({
+          color: col, roughness: 0.28, metalness: 0.04, clearcoat: 0.6,
+          clearcoatRoughness: 0.26, envMapIntensity: 1.2
+        }));
+        m.position.copy(p); m.scale.setScalar(1.25); g.add(m);
       });
       const bar = (a, b, col, dashed) => {
         const dir = new THREE.Vector3().subVectors(b, a);
-        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, dir.length(), 8),
-          new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, transparent: dashed, opacity: dashed ? 0.45 : 1 }));
+        const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, dir.length(), 4, 14),
+          new THREE.MeshPhysicalMaterial({
+            color: col, roughness: 0.34, metalness: 0.03, clearcoat: 0.45,
+            clearcoatRoughness: 0.3, transparent: dashed, opacity: dashed ? 0.45 : 1
+          }));
         m.position.copy(a).add(b).multiplyScalar(0.5);
         m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
         g.add(m);
@@ -413,6 +435,12 @@ export default {
       bar(i, j, 0x9fb3c2); bar(j, k, 0x9fb3c2); bar(i, k, ok ? 0x2ee6c2 : 0xff4d5e, !ok);
       api.scene.add(g);
       triGroup = g;
+      fitObject(api, g, 1.3);
+      // lift the content clear of the readout panel in the lower-left corner
+      api.camera.position.y -= 1.6;
+      api.controls.target.y -= 1.6;
+      api.controls.update();
+      api.setHome();
       triOut.set(`d(i,j) = 7 Å   d(j,k) = 6 Å\nd(i,k) = ${dIK.toFixed(1)} Å\nfeasible range: ${feasibleLo.toFixed(1)} – ${feasibleHi.toFixed(1)} Å\n${ok ? 'a 3D arrangement exists' : 'no 3D arrangement exists — the triangle update would suppress this'}`);
     }
     f3.controls.append(slider({
@@ -509,6 +537,8 @@ export default {
 
     const zifView = makeViewer(ctx, fAF3.stage, {
       camera: [0, 0, 90], minDistance: 12, maxDistance: 400, autoRotate: true, autoRotateSpeed: 0.45,
+      dof: { aperture: 0.00042, maxblur: 0.004 }, exposure: 1.12, envIntensity: 1.25,
+      bloom: { strength: 0.14, radius: 0.55, threshold: 1.9 },
       async build(api) { await drawZif(api); }
     });
 
@@ -541,14 +571,14 @@ export default {
           if (zifMode === 'contact') return new THREE.Color(zifStats.contact.has(r) ? '#ff4fa3' : '#4a5a68');
           return new THREE.Color('#2ee6c2');
         };
-        g.add(ribbon(res, { colorFn }));
+        g.add(ribbon(res, { colorFn, samplesPerRes: 10, profileSegments: 20 }));
       });
-      if (zifDNA) zifStruct.naOrder.forEach(id => g.add(nucleicCartoon(zifStruct.na[id], { radius: 0.62 })));
+      if (zifDNA) zifStruct.naOrder.forEach(id =>
+        g.add(nucleicCartoon(zifStruct.na[id], { detail: 'hero' })));
       g.position.sub(c);
       api.scene.add(g);
       zifGroup = g;
-      const rad = all.reduce((m, p) => Math.max(m, p.distanceTo(c)), 0);
-      fitView(api, rad * 2.1, rad * 2.1);
+      fitObject(api, g, 1.06);
       zifOut.set(
         `${prot.length} protein residues · ${dna.length} nucleotides in ${zifStruct.naOrder.length} strands\n` +
         `${zifStats.pairs} Watson–Crick base pairs found in the duplex\n` +

@@ -1,8 +1,8 @@
 import {
-  el, fig, makeViewer, fitView, slider, segmented, toggle, button, readout, canvas2d, quiz,
+  el, fig, makeViewer, slider, segmented, toggle, button, readout, canvas2d, quiz,
   PAL, THREE, rng, HYDRO, AA_CLASS, CLASS_COLOR
 } from '../kit.js';
-import { loadStructure, ribbon, centerOf, radiusOf } from '../lib/pdb.js';
+import { loadStructure, ribbon, centerOf, radiusOf, fitObject } from '../lib/pdb.js';
 
 /* shared helpers, local to this chapter */
 const dispose = g => g.traverse(o => {
@@ -14,6 +14,18 @@ const cardel = (title, body) => el('article', { class: 'card' }, el('h4', { text
 const statcard = (n, title, body) => el('article', { class: 'card' },
   el('span', { class: 'stat', text: n }), el('h4', { text: title }), el('p', { text: body }));
 const stepli = html => el('li', { html });
+
+/* The readout panel sits in a corner of every viewer here, so after framing an object
+   edge to edge the content is nudged up out from under it. The fraction is of the
+   visible height at the orbit target. */
+function liftOverOverlay(api, frac = 0.08) {
+  const d = api.camera.position.distanceTo(api.controls.target);
+  const dy = 2 * d * Math.tan(THREE.MathUtils.degToRad(api.camera.fov) / 2) * frac;
+  api.camera.position.y -= dy;
+  api.controls.target.y -= dy;
+  api.controls.update();
+  api.setHome();
+}
 
 export default {
   title: 'Designing proteins',
@@ -48,6 +60,8 @@ export default {
 
     const bundleView = makeViewer(ctx, fB.stage, {
       camera: [0, 0, 90], minDistance: 15, maxDistance: 400, autoRotate: true, autoRotateSpeed: 0.5,
+      dof: { aperture: 0.0003, maxblur: 0.0032 }, exposure: 1.08,
+      bloom: { strength: 0.13, radius: 0.55, threshold: 1.9 },
       build(api) { drawBundle(api); }
     });
 
@@ -82,10 +96,20 @@ export default {
         alpha = h.alpha; riseAxis = h.riseAxis;
         helices.push(h.pts);
       }
-      const tubeMat = new THREE.MeshStandardMaterial({ color: 0x2ee6c2, roughness: 0.4, metalness: 0.1 });
+      const tubeMat = new THREE.MeshPhysicalMaterial({
+        color: 0x2ee6c2, roughness: 0.3, metalness: 0.04,
+        clearcoat: 0.6, clearcoatRoughness: 0.28, envMapIntensity: 1.2
+      });
+      const capGeo = new THREE.SphereGeometry(0.95, 16, 12);
       helices.forEach(pts => {
-        const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 4, 0.72, 10, false);
+        const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 5, 0.95, 16, false);
         g.add(new THREE.Mesh(geo, tubeMat));
+        // a tube leaves both ends open, and in a bundle both ends face the reader
+        for (const end of [pts[0], pts[pts.length - 1]]) {
+          const cap = new THREE.Mesh(capGeo, tubeMat);
+          cap.position.copy(end);
+          g.add(cap);
+        }
       });
 
       /* which residues really face the core, and are they a/d? */
@@ -113,8 +137,11 @@ export default {
       if (showKnobs) {
         const marks = core.filter(c => c.isAD);
         if (marks.length) {
-          const geo = new THREE.SphereGeometry(1.25, 14, 12);
-          const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0xffb02e, roughness: 0.3 }), marks.length);
+          const geo = new THREE.SphereGeometry(1.3, 20, 16);
+          const mesh = new THREE.InstancedMesh(geo, new THREE.MeshPhysicalMaterial({
+            color: 0xffb02e, roughness: 0.28, metalness: 0.03, clearcoat: 0.6,
+            clearcoatRoughness: 0.26, envMapIntensity: 1.2
+          }), marks.length);
           const m4 = new THREE.Matrix4();
           marks.forEach((c, i) => { m4.makeScale(1, 1, 1).setPosition(c.p.x, c.p.y, c.p.z); mesh.setMatrixAt(i, m4); });
           mesh.instanceMatrix.needsUpdate = true;
@@ -122,8 +149,11 @@ export default {
         }
       }
       // superhelical axis
-      const axis = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, half * 2.1, 8),
-        new THREE.MeshStandardMaterial({ color: 0x7aa2ff, roughness: 0.6, transparent: true, opacity: 0.55 }));
+      const axis = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, half * 2.1, 4, 14),
+        new THREE.MeshPhysicalMaterial({
+          color: 0x7aa2ff, roughness: 0.4, metalness: 0.02, clearcoat: 0.4,
+          transparent: true, opacity: 0.55
+        }));
       axis.rotation.x = Math.PI / 2;
       g.add(axis);
 
@@ -131,7 +161,8 @@ export default {
       g.position.y = half * 0.22;             // clear of the readout overlay
       api.scene.add(g);
       bundleGroup = g;
-      fitView(api, half * 3.0, Math.max(R0 * 2 + 16, half * 1.5), 1.14);
+      fitObject(api, g, 1.17);
+      liftOverOverlay(api, 0.075);
       bOut.set(
         `${nHel} helices · ${bLen} residues each · ${antipar ? 'antiparallel' : 'parallel'}\n` +
         `superhelical pitch angle α ${(alpha * 180 / Math.PI).toFixed(1)}°  ·  rise along the axis ${riseAxis.toFixed(2)} Å/residue  ·  length ${(half * 2).toFixed(0)} Å\n` +
@@ -193,6 +224,8 @@ export default {
 
     const desView = makeViewer(ctx, fR.stage, {
       camera: [0, 0, 70], minDistance: 10, maxDistance: 400,
+      dof: { aperture: 0.00035, maxblur: 0.0035 }, exposure: 1.08,
+      bloom: { strength: 0.13, radius: 0.55, threshold: 1.9 },
       async build(api) { await drawDesign(api); }
     });
 
@@ -225,12 +258,12 @@ export default {
         if (desMode === 'native') return new THREE.Color(CLASS_COLOR[AA_CLASS[r.aa1]] || '#9fb3c2');
         return d === r.aa1 ? AGREE : AA_CLASS[d] === AA_CLASS[r.aa1] ? NEAR : BAD;
       };
-      desStruct.order.forEach(id => g.add(ribbon(desStruct.chains[id], { colorFn })));
+      desStruct.order.forEach(id => g.add(ribbon(desStruct.chains[id], { colorFn, samplesPerRes: 10, profileSegments: 20 })));
       g.position.sub(c);
       api.scene.add(g);
       desGroup = g;
-      const rad = radiusOf(res, c);
-      fitView(api, rad * 1.9, rad * 1.9);
+      fitObject(api, g, 1.1);
+      liftOverOverlay(api, 0.05);
 
       desOut.set(
         `${desStats.n} positions redesigned\n` +
@@ -464,6 +497,8 @@ export default {
 
     const difView = makeViewer(ctx, fD.stage, {
       camera: [0, 0, 110], minDistance: 15, maxDistance: 600,
+      dof: { aperture: 0.00028, maxblur: 0.003 }, exposure: 1.06,
+      bloom: { strength: 0.13, radius: 0.55, threshold: 1.9 },
       async build(api) { await setupDif(api); },
       tick(api) {
         if (!difRunning) return;
@@ -483,8 +518,11 @@ export default {
       difScale = radiusOf(res, c);
       if (difTarget) { api.scene.remove(difTarget); dispose(difTarget); }
       const tg = new THREE.Group();
-      const tmat = new THREE.MeshStandardMaterial({ color: 0x7aa2ff, roughness: 0.6, transparent: true, opacity: 0.5 });
-      const tgeo = new THREE.CylinderGeometry(0.22, 0.22, 1, 5, 1);
+      const tmat = new THREE.MeshPhysicalMaterial({
+        color: 0x7aa2ff, roughness: 0.4, metalness: 0.02, clearcoat: 0.35,
+        transparent: true, opacity: 0.5
+      });
+      const tgeo = new THREE.CylinderGeometry(0.26, 0.26, 1, 10, 1);
       const up = new THREE.Vector3(0, 1, 0);
       for (let i = 0; i < x0.length - 1; i++) {
         const dir = new THREE.Vector3().subVectors(x0[i + 1], x0[i]);
@@ -497,7 +535,10 @@ export default {
       api.scene.add(tg);
       difTarget = tg;
       drawDif(api);
-      fitView(api, difScale * 3.8, difScale * 3.8, 1.05);
+      // framed at full noise, the widest the cloud ever gets, so the view holds
+      // steady while the slider runs instead of rescaling on every frame
+      fitObject(api, api.scene, 1.12);
+      liftOverOverlay(api, 0.05);
     }
 
     function noisedCoords() {
@@ -520,13 +561,20 @@ export default {
       if (difGroup) { api.scene.remove(difGroup); dispose(difGroup); }
       const pts = noisedCoords();
       const g = new THREE.Group();
-      const geo = new THREE.CylinderGeometry(0.38, 0.38, 1, 6, 1);
-      const mFree = new THREE.MeshStandardMaterial({ color: 0x2ee6c2, roughness: 0.35 });
-      const mPin = new THREE.MeshStandardMaterial({ color: 0xff4fa3, roughness: 0.3 });
+      const geo = new THREE.CylinderGeometry(0.4, 0.4, 1, 12, 1);
+      const physical = c => new THREE.MeshPhysicalMaterial({
+        color: c, roughness: 0.3, metalness: 0.04, clearcoat: 0.55,
+        clearcoatRoughness: 0.28, envMapIntensity: 1.2
+      });
+      const mFree = physical(0x2ee6c2);
+      const mPin = physical(0xff4fa3);
       const up = new THREE.Vector3(0, 1, 0);
       const m0s = Math.min(motifStart, Math.max(0, x0.length - motifLen));
-      const sph = new THREE.SphereGeometry(0.62, 10, 8);
-      const beads = new THREE.InstancedMesh(sph, new THREE.MeshStandardMaterial({ roughness: 0.35, vertexColors: false }), pts.length);
+      const sph = new THREE.SphereGeometry(0.72, 16, 12);
+      const beads = new THREE.InstancedMesh(sph, new THREE.MeshPhysicalMaterial({
+        roughness: 0.3, metalness: 0.04, clearcoat: 0.55, clearcoatRoughness: 0.28,
+        envMapIntensity: 1.2
+      }), pts.length);
       const bm = new THREE.Matrix4(), bc = new THREE.Color();
       pts.forEach((p, i) => {
         bm.makeScale(1, 1, 1).setPosition(p.x, p.y, p.z);

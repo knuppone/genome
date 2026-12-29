@@ -243,7 +243,12 @@ footer.site a{color:var(--ink-2)}
 @media(max-width:980px){.showcase{grid-template-columns:minmax(0,1fr);gap:0}}
 
 .showcase-stage{position:sticky;top:calc(var(--topbar-h) + 14px);z-index:1}
-@media(max-width:980px){.showcase-stage{top:var(--topbar-h);margin:0 calc(max(5vw,18px) * -1)}}
+@media(max-width:980px){
+  .showcase-stage{top:var(--topbar-h)}
+  /* bleed to the screen edge only when the showcase sits inside a band's gutter —
+     cancelling a gutter that is not there just pushes the stage off the viewport */
+  .wrap .showcase-stage{margin:0 calc(max(5vw,18px) * -1)}
+}
 .showcase-viewer{aspect-ratio:1/1;max-height:calc(100vh - var(--topbar-h) - 48px);
   border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 @media(max-width:980px){.showcase-viewer{aspect-ratio:1/1;border-radius:0;border-left:0;border-right:0;
