@@ -15,9 +15,10 @@ const MESSAGES = {
   model: { name: 'Model peptide', seq: 'GCCACCATGGCTAAGCTGGTTTCTGGCTTCAACGAAACCCGTTGGTAA' },
   rare: { name: 'Rare-codon run', seq: 'GCCACCATGGCTCGACGACGAAGGAGACTGAAGGTTTCCTAA' }
 };
-/* human codon usage, per-thousand, for a few arginine/leucine codons — used only to
-   flag "rare" codons in the readout. Values are the familiar order-of-magnitude figures. */
-const RARE = new Set(['CGA', 'CGT', 'AGA', 'AGG', 'CTA', 'ATA', 'CCG', 'TCG', 'ACG', 'GCG']);
+/* the low-frequency codons of the human codon-usage table (roughly 4–7 per thousand,
+   against 20+ for the commonest synonyms) — used only to flag "rare" codons in the
+   readout. Note that AGA/AGG are rare in E. coli but common in human. */
+const RARE = new Set(['CGA', 'CGT', 'CTA', 'ATA', 'CCG', 'TCG', 'ACG', 'GCG']);
 
 export default {
   title: 'Translation',
@@ -32,7 +33,7 @@ export default {
     w1.append(el('div', { class: 'prose' },
       el('h2', { text: 'The code is implemented by enzymes, not by the ribosome' }),
       el('p', { html: 'A codon and an amino acid have no chemical affinity for each other. Something has to physically hold them in correspondence, and that something is <strong>transfer RNA</strong>: a small folded RNA with an anticodon at one end and an amino acid attached at the other. Francis Crick predicted it before it was found, and called it the adaptor hypothesis. The ribosome checks only one thing — whether the anticodon pairs with the codon in the A site. It never inspects the cargo.' }),
-      el('p', { html: 'Which means the genetic code is really enforced one step earlier, by the twenty <strong>aminoacyl-tRNA synthetases</strong>. Each one recognises a set of tRNAs and the one amino acid they must carry, and welds them together at the cost of an ATP. Charge a tRNA<sup>Ala</sup> with cysteine and the ribosome will happily insert cysteine wherever the message says alanine — this was the classic experiment that proved the point. If you want to change the code, as synthetic biologists do when they add a non-natural amino acid, you engineer a synthetase and a tRNA, not a ribosome.' }),
+      el('p', { html: 'Which means the genetic code is really enforced one step earlier, by the twenty <strong>aminoacyl-tRNA synthetases</strong>. Each one recognises a set of tRNAs and the one amino acid they must carry, and welds them together at the cost of an ATP. Put alanine on a tRNA<sup>Cys</sup> and the ribosome will happily insert alanine wherever the message says cysteine — this was the classic experiment that proved the point. If you want to change the code, as synthetic biologists do when they add a non-natural amino acid, you engineer a synthetase and a tRNA, not a ribosome.' }),
       el('p', { html: 'The ribosome itself is a <strong>ribozyme</strong>. The peptidyl transferase centre that forms the peptide bond is made of RNA, not protein — strong evidence that translation predates the proteins that now decorate it. In humans the two subunits are the 40S (one rRNA, ~33 proteins) and the 60S (three rRNAs, ~47 proteins), and they clamp the message between them with three tRNA slots: <strong>A</strong> for arrival, <strong>P</strong> for the growing peptide, <strong>E</strong> for exit.' })));
 
     /* ---- figure 1: elongation cycle ---- */
@@ -237,7 +238,7 @@ export default {
 
     w1.append(el('div', { class: 'prose' },
       el('h3', { text: 'Fast, and deliberately imperfect' }),
-      el('p', { html: 'A human ribosome adds roughly 5–9 amino acids per second (bacteria manage 15–20). The error rate is about <strong>one mistake in 10 000 codons</strong> — ten thousand times sloppier than DNA replication after proofreading. That is not an oversight. Getting below 10<sup>−4</sup> would require more proofreading steps, each costing time and GTP, and the payoff is small: a mistranslated protein is one defective molecule among thousands of copies, and it is degraded. A replication error is permanent and inherited. The cell spends its accuracy budget where mistakes last.' }),
+      el('p', { html: 'A human ribosome adds roughly 5–9 amino acids per second (bacteria manage 15–20). The error rate is about <strong>one mistake in 10 000 codons</strong> — tens of thousands of times sloppier than DNA replication after proofreading. That is not an oversight. Getting below 10<sup>−4</sup> would require more proofreading steps, each costing time and GTP, and the payoff is small: a mistranslated protein is one defective molecule among thousands of copies, and it is degraded. A replication error is permanent and inherited. The cell spends its accuracy budget where mistakes last.' }),
       el('p', { html: 'Accuracy comes mostly from <strong>kinetic proofreading</strong> during delivery: EF-1A (EF-Tu in bacteria) holds the charged tRNA, and only a correct codon–anticodon match survives long enough for GTP hydrolysis and accommodation. Near-cognate tRNAs usually fall out during the delay. This is the same trick used by DNA polymerase and by T-cell receptors — buy specificity by spending time and energy on a reversible intermediate.' })));
 
     /* ================= 2 · polysomes ================= */
@@ -252,7 +253,7 @@ export default {
       title: 'A message under traffic',
       hint: 'orbit · change initiation and speed',
       legend: [['#7aa2ff', 'ribosome'], [PAL.warn, 'rare-codon stretch'], ['#2b6f8f', 'mRNA'], [PAL.accent, 'start codon']],
-      note: 'The message is drawn as a closed loop because that is how it is usually held: eIF4G bridges the 5′ cap to the poly(A)-binding protein at the 3′ end, so a terminating ribosome is released next to the start. The traffic itself is a standard exclusion simulation — the model used throughout the ribosome-profiling literature: ribosomes occupy a 10-codon footprint and cannot overtake. Rates are yours to set; the defaults are in the measured range for human cells.'
+      note: 'The message is drawn as a closed loop because that is how it is usually held: eIF4G bridges the 5′ cap to the poly(A)-binding protein at the 3′ end, so a terminating ribosome is released next to the start. The traffic itself is a standard exclusion simulation (a TASEP), the usual starting model for ribosome traffic: ribosomes occupy a 10-codon footprint and cannot overtake. Rates are yours to set; the defaults are in the measured range for human cells.'
     });
     w2.append(f2.root);
 
@@ -408,7 +409,7 @@ export default {
 
     w3.append(el('div', { class: 'grid', style: 'margin:18px 0 8px' },
       card('~4 ATP', 'per peptide bond', 'Two for charging the tRNA, two GTP during the cycle. Protein synthesis is the largest single energy expense of a growing cell.'),
-      card('1 in 10⁴', 'translation error rate', 'Ten thousand times sloppier than replication after proofreading — and that is the right trade, because the mistake is not inherited.'),
+      card('1 in 10⁴', 'translation error rate', 'Tens of thousands of times sloppier than replication after proofreading — and that is the right trade, because the mistake is not inherited.'),
       card('~2 h', 'to translate titin', '34 350 residues at a handful per second. The protein folds domain by domain as it emerges.'),
       card('30 nt', 'ribosome footprint', 'The fragment a ribosome protects from nuclease — the measurement unit of ribosome profiling.')));
 
@@ -427,7 +428,7 @@ export default {
         q: 'You chemically charge a tRNA carrying the anticodon for alanine with cysteine instead, and add it to a translation reaction. What appears in the protein at alanine codons?',
         options: ['Alanine — the ribosome corrects it', 'Cysteine', 'Nothing — translation stalls', 'A random amino acid'],
         answer: 1,
-        why: 'The ribosome only verifies codon–anticodon pairing; it never checks the cargo. This experiment (Chapeville, 1962) showed that the code is implemented by the aminoacyl-tRNA synthetases. It is also why expanding the genetic code means engineering a synthetase/tRNA pair.'
+        why: 'The ribosome only verifies codon–anticodon pairing; it never checks the cargo. The classic version of this experiment (Chapeville, 1962) ran the other way round — cysteine already attached to tRNA<sup>Cys</sup> was chemically reduced to alanine, and alanine then appeared at cysteine codons — but the logic is the same: the code is implemented by the aminoacyl-tRNA synthetases. It is also why expanding the genetic code means engineering a synthetase/tRNA pair.'
       },
       {
         q: 'Translation makes about one error per 10 000 codons, while replication after proofreading makes about one per 10⁹ bases. Why is the sloppier process acceptable?',

@@ -17,7 +17,7 @@ export default {
     w1.append(el('div', { class: 'prose' },
       el('h2', { text: 'The problem, stated precisely' }),
       el('p', { html: 'Input: a string over 20 letters. Output: three coordinates for every heavy atom — for a 300-residue protein, roughly 7000 numbers that must simultaneously satisfy bond geometry, Ramachandran preferences, a buried hydrophobic core and the chemistry of every side chain. Accuracy is scored by GDT_TS (the percentage of residues within a distance cut-off of the experimental positions after superposition) or by Cα RMSD in ångströms. The field benchmarked itself every two years at CASP, where targets are structures that have been solved but not yet published — a genuine blind test, which is rarer in biology machine learning than it should be.' }),
-      el('p', { html: 'Progress was slow for decades and then abrupt. At CASP13 (2018) the best median GDT_TS was in the high 50s; at <strong>CASP14 (2020) AlphaFold2 reached a median around 92</strong>, which is within the range where two experimental structures of the same protein disagree with each other. The AlphaFold Protein Structure Database now holds predictions for over 200 million sequences, essentially all of UniProt. AlphaFold3 (2024) extended the approach to complexes with nucleic acids, ligands and modifications using a diffusion-based structure head instead of the original one.' }),
+      el('p', { html: 'Progress was slow for decades and then abrupt. At CASP13 (2018) the best median GDT_TS on the hardest, template-free targets was in the high 50s; at <strong>CASP14 (2020) AlphaFold2 reached a median around 92 across all targets</strong> — and the high 80s on the template-free ones — which is close to the range where two experimental structures of the same protein disagree with each other. The AlphaFold Protein Structure Database now holds predictions for over 200 million sequences, essentially all of UniProt. AlphaFold3 (2024) extended the approach to complexes with nucleic acids, ligands and modifications using a diffusion-based structure head instead of the original one.' }),
       el('h3', { text: 'Where the information actually comes from' }),
       el('p', { html: 'The crucial input is not the single sequence. It is the <strong>multiple sequence alignment</strong>: thousands of homologues of your protein from across the tree of life. Evolution has been running a mutational experiment for billions of years, and the surviving variants carry a record of the constraints. If two residues are in contact, a destabilising mutation at one is often rescued by a compensating mutation at the other — so the two columns of the alignment <strong>co-vary</strong>. Extract those couplings and you have a noisy map of which parts of the chain touch.' }),
       el('p', { html: 'This was known before AlphaFold: direct-coupling analysis in the 2010s could already produce usable contact maps, and the critical statistical trick was to separate <em>direct</em> from <em>indirect</em> coupling. If A touches B and B touches C, then A and C will appear correlated even though they never touch. Plain correlation is full of such transitive ghosts; methods like DCA invert the covariance matrix to strip them out. AlphaFold learned to do the equivalent inside the network, and then went much further — it stopped predicting contacts as an intermediate output and trained end to end on the coordinates themselves.' })));
@@ -227,16 +227,11 @@ export default {
           H[1][0] += A[i].y * Q[i].x; H[1][1] += A[i].y * Q[i].y; H[1][2] += A[i].y * Q[i].z;
           H[2][0] += A[i].z * Q[i].x; H[2][1] += A[i].z * Q[i].y; H[2][2] += A[i].z * Q[i].z;
         }
-        let M = H.map(r => r.slice());
-        for (let it = 0; it < 30; it++) {
-          const inv = invT(M);
-          if (!inv) break;
-          M = M.map((row, i) => row.map((v, j) => 0.5 * (v + inv[i][j])));
-        }
+        const R = bestRotation(H);
         const fit = A.map(a => new THREE.Vector3(
-          M[0][0] * a.x + M[1][0] * a.y + M[2][0] * a.z,
-          M[0][1] * a.x + M[1][1] * a.y + M[2][1] * a.z,
-          M[0][2] * a.x + M[1][2] * a.y + M[2][2] * a.z));
+          R[0][0] * a.x + R[0][1] * a.y + R[0][2] * a.z,
+          R[1][0] * a.x + R[1][1] * a.y + R[1][2] * a.z,
+          R[2][0] * a.x + R[2][1] * a.y + R[2][2] * a.z));
         let acc = 0;
         for (let i = 0; i < fit.length; i++) acc += fit[i].distanceToSquared(Q[i]);
         const rms = Math.sqrt(acc / fit.length);
@@ -245,18 +240,37 @@ export default {
       return best;
     }
 
-    /* inverse transpose of a 3×3 */
-    function invT(m) {
-      const [a, b, c] = m[0], [d, e, f] = m[1], [g, h, i] = m[2];
-      const det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-      if (Math.abs(det) < 1e-9) return null;
-      const inv = [
-        [(e * i - f * h), (c * h - b * i), (b * f - c * e)],
-        [(f * g - d * i), (a * i - c * g), (c * d - a * f)],
-        [(d * h - e * g), (b * g - a * h), (a * e - b * d)]
-      ].map(r => r.map(v => v / det));
-      // transpose
-      return [[inv[0][0], inv[1][0], inv[2][0]], [inv[0][1], inv[1][1], inv[2][1]], [inv[0][2], inv[1][2], inv[2][2]]];
+    /* optimal PROPER rotation (det = +1) for the covariance matrix H, via the
+       largest eigenvector of Horn's 4×4 quaternion matrix (power iteration).
+       A reflection is never returned, so the mirror test above is meaningful. */
+    function bestRotation(H) {
+      const [[xx, xy, xz], [yx, yy, yz], [zx, zy, zz]] = H;
+      const N = [
+        [xx + yy + zz, yz - zy, zx - xz, xy - yx],
+        [yz - zy, xx - yy - zz, xy + yx, zx + xz],
+        [zx - xz, xy + yx, -xx + yy - zz, yz + zy],
+        [xy - yx, zx + xz, yz + zy, -xx - yy + zz]
+      ];
+      let shift = 0;
+      for (let i = 0; i < 4; i++) {
+        let s = 0;
+        for (let j = 0; j < 4; j++) s += Math.abs(N[i][j]);
+        shift = Math.max(shift, s);
+      }
+      for (let i = 0; i < 4; i++) N[i][i] += shift;   // make it positive definite
+      let v = [1, 0.3, -0.2, 0.1];
+      for (let it = 0; it < 80; it++) {
+        const u = [0, 0, 0, 0];
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) u[i] += N[i][j] * v[j];
+        const m = Math.hypot(u[0], u[1], u[2], u[3]) || 1;
+        v = u.map(x => x / m);
+      }
+      const [w, x, y, z] = v;
+      return [
+        [w * w + x * x - y * y - z * z, 2 * (x * y - w * z), 2 * (x * z + w * y)],
+        [2 * (x * y + w * z), w * w - x * x + y * y - z * z, 2 * (y * z - w * x)],
+        [2 * (x * z - w * y), 2 * (y * z + w * x), w * w - x * x - y * y + z * z]
+      ];
     }
 
     function satisfaction() {
@@ -327,7 +341,7 @@ export default {
     });
 
     w2.append(el('div', { class: 'prose' },
-      el('p', { html: 'A clean map typically gets you to a recognisable fold — the topology is right, the secondary structure is right, and the RMSD lands somewhere in the 4–10 Å range depending on the protein. That is roughly the state of the art <em>before</em> AlphaFold2: good enough to tell you what a protein looks like, not good enough to place a drug in its active site. Turn up the noise and watch it degrade, which is exactly what happens to real coevolution methods when a protein has few homologues.' }),
+      el('p', { html: 'A clean map typically gets you to a recognisable fold — the topology is right, the secondary structure is right, and the RMSD lands somewhere in the 3–10 Å range depending on the protein and the starting conformation. That is roughly the state of the art <em>before</em> AlphaFold2: good enough to tell you what a protein looks like, not good enough to place a drug in its active site. Turn up the noise and watch it degrade, which is exactly what happens to real coevolution methods when a protein has few homologues.' }),
       el('p', { html: 'The gap between that and 1 Å accuracy is what the architecture buys.' })));
 
     /* ======================= 3. the architecture ======================== */
@@ -344,7 +358,7 @@ export default {
         stepli('Triangle updates. The pair representation is forced to respect the fact that distances live in a metric space: if i–j and j–k are short, i–k cannot be long. Explicitly baking in this geometric consistency was one of the decisive architectural choices.'),
         stepli('Structure module with Invariant Point Attention. Each residue is treated as a rigid frame (a rotation plus a translation) and the module predicts those frames directly in 3D, in a way that is equivariant to rotating and translating the whole protein. Side-chain torsions come out alongside.'),
         stepli('Recycling. The whole prediction is fed back as input and run again, three times by default — a cheap form of iterative refinement that measurably improves hard targets.'),
-        stepli('Training with FAPE loss (Frame-Aligned Point Error), plus auxiliary losses and self-distillation: the model predicts structures for millions of unlabelled sequences, keeps the confident ones, and trains on its own output.')),
+        stepli('Training with FAPE loss (Frame-Aligned Point Error), plus auxiliary losses and self-distillation: the model predicts structures for hundreds of thousands of unlabelled sequences, keeps the confident ones, and trains on its own output.')),
       el('div', { class: 'prose' },
         el('h3', { text: 'The triangle constraint, in three dimensions' }),
         el('p', { html: 'Below is the geometric fact the triangle update enforces. Drag the slider to try to set a pairwise distance that no arrangement of points can satisfy; the figure shows the feasible band.' })));

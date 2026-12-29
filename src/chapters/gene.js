@@ -62,7 +62,7 @@ export default {
       hint: 'click an exon to skip it · drag to orbit',
       legend: [['#ff4fa3', 'promoter'], ['#5c7d99', 'UTR'], ['#2ee6c2', 'exon (included)'], ['#3a4753', 'exon (skipped)'], ['#1e2832', 'intron'], ['#7aa2ff', 'protein']],
       aspect: '2/1',
-      note: 'A model gene with invented but typical lengths (13.3 kb genomic, 936 bp of coding sequence in six exons). E1 and E6 are locked because they carry the start codon and poly(A) signal. Frame arithmetic is computed from the exon lengths shown; the premature-stop prediction is the standard 50-nucleotide rule for nonsense-mediated decay, not a sequence-level calculation.'
+      note: 'A model gene with invented but typical lengths (13.3 kb genomic, 936 bp of coding sequence in six exons). E1 and E6 are locked because they carry the start and stop codons. Frame arithmetic is computed from the exon lengths shown; the premature-stop prediction is the standard 50-nucleotide rule for nonsense-mediated decay, not a sequence-level calculation.'
     });
     w1.append(f1.root);
 
@@ -164,7 +164,7 @@ export default {
         ? (skipped.length
           ? `Skipping ${skipped.join(' + ')} removes ${936 - codingLen} nt — a multiple of three, so the frame survives and the protein is simply ${Math.floor((936 - codingLen) / 3)} residues shorter. Whether that protein still works is a separate question.`
           : 'All six exons included: the full-length isoform, 311 residues.')
-        : `Skipping ${skipped.join(' + ')} removes ${936 - codingLen} nt, which is not a multiple of three. Every codon downstream is read in the wrong frame, translation hits an out-of-frame stop, and because that stop is more than 50 nt upstream of the last exon–exon junction the transcript is destroyed by nonsense-mediated decay. Net effect: no protein from this allele.`;
+        : `Skipping ${skipped.join(' + ')} removes ${936 - codingLen} nt, which is not a multiple of three. Every codon downstream is read in the wrong frame, translation hits an out-of-frame stop, and if that stop falls more than 50 nt upstream of the last exon–exon junction the transcript is usually destroyed by nonsense-mediated decay. Net effect: little or no protein from this allele.`;
     }
     /* centre a freshly built group on the origin and frame it */
     function frame(api, group, padX = 8, padY = 8, pad = 1.04) {

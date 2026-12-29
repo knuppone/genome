@@ -148,7 +148,7 @@ export default {
     w2.append(el('div', { class: 'prose' },
       el('h2', { text: 'Structure: what a genomic PCA really shows' }),
       el('p', { html: 'Human populations are not independent replicates. They share a history of splits, bottlenecks and continuous migration, with the deepest divergence within Africa and a comparatively recent out-of-Africa bottleneck that left non-African populations with a subset of African variation. The standard way to visualise this is a principal-component analysis of genotype matrices: individuals plotted on the axes that explain the most genetic variance.' }),
-      el('p', { html: 'Those plots are routinely over-read. Clusters appear because sampling is clustered — collect individuals along a continuous geographic transect and the PCA becomes a smooth cline, not clusters. And the overall split is small: roughly 85–90% of human genetic variation is <em>within</em> any given population and only 10–15% between them (Lewontin\'s observation, with Fst estimates in that range from modern data). PCA exaggerates the between-population part because it is explicitly looking for it. Run the model below and lower the divergence: the clusters dissolve while the within-population scatter barely changes.' })));
+      el('p', { html: 'Those plots are routinely over-read. Clusters appear because sampling is clustered — collect individuals along a continuous geographic transect and the PCA becomes a smooth cline, not clusters. And the overall split is small: roughly 85–90% of human genetic variation is <em>within</em> populations and only 10–15% between them (Lewontin\'s observation, with Fst estimates in that range from modern data). PCA exaggerates the between-population part because it is explicitly looking for it. And what it measures is genetic ancestry — a continuous, often admixed quantity — which is not the same thing as the race or ethnicity a person reports about themselves; the two correlate loosely and should never be used as proxies for one another. Run the model below and lower the divergence: the clusters dissolve while the within-population scatter barely changes.' })));
 
     const f2 = fig({
       title: 'Simulated populations in genotype space',
@@ -170,7 +170,7 @@ export default {
       const r = rng(7);
       const anc = Array.from({ length: NSNP }, () => 0.1 + r() * 0.8);
       const popP = Array.from({ length: NPOP }, () =>
-        anc.map(p => Math.min(0.99, Math.max(0.01, p + gauss(r) * Math.sqrt(fst * p * (1 - p)) * 2))));
+        anc.map(p => Math.min(0.99, Math.max(0.01, p + gauss(r) * Math.sqrt(fst * p * (1 - p))))));
       const n = NPOP * NIND;
       const G = [];
       const popOf = [];
@@ -273,7 +273,7 @@ export default {
       title: 'From genotypes to a Manhattan plot, and back into the block',
       hint: 'change the sample size and look at which SNP wins',
       aspect: '16/9',
-      note: 'Simulated with a fixed seed: 1 800 null markers plus one 200-marker region containing a single causal variant, with LD falling off with distance. Association z-scores are drawn from the implied non-centrality, so the plot reacts to sample size exactly as a real study would. No real cohort data is used.'
+      note: 'Simulated with a fixed seed: 1 800 null markers plus one 200-marker region containing a single causal variant, with LD falling off with distance. Association z-scores are drawn from the implied non-centrality, so the plot reacts to sample size in the same way a real study does. No real cohort data is used.'
     });
     w3.append(f3.root);
 
@@ -367,10 +367,10 @@ export default {
     const w4 = el('div', { class: 'wrap' });
     s4.append(w4);
     w4.append(el('div', { class: 'grid' },
-      card('≈ 0.1%', 'pairwise SNV difference', 'Two unrelated people differ at roughly one base in a thousand by substitution — about 4–5 million positions.'),
-      card('10–15%', 'variance between populations', 'The remaining 85–90% is within populations. Continental labels are poor predictors of an individual genome.'),
+      card('≈ 0.1%', 'pairwise SNV difference', 'Two unrelated people differ at roughly one base in a thousand by substitution — a few million positions across the genome.'),
+      card('10–15%', 'variance between populations', 'The remaining 85–90% is within populations. Ancestry is continuous and continental labels are poor predictors of an individual genome.'),
       card('5×10⁻⁸', 'genome-wide significance', 'A Bonferroni correction for roughly a million independent common-variant tests. Not a law of nature — a convention for one testing regime.'),
-      card('< 50%', 'score portability', 'Polygenic scores trained in European-ancestry cohorts typically lose a large share of their predictive accuracy in African-ancestry samples.')),
+      card('< 50%', 'score portability', 'Polygenic scores trained in European-ancestry cohorts typically retain only about a quarter to a half of their predictive accuracy in African-ancestry samples.')),
       el('div', { class: 'prose' },
         el('h3', { text: 'Polygenic scores and why they travel badly' }),
         el('p', { html: 'A <strong>polygenic score</strong> sums the effects of thousands to millions of variants, weighted by GWAS estimates. For traits like height it captures a real fraction of variance; for most diseases it provides modest risk stratification, not diagnosis. Its accuracy drops in populations unlike the training cohort for three compounding reasons: LD differs, so the tag SNP no longer tracks the causal variant equally well; allele frequencies differ, so a variant may be informative in one group and almost absent in another; and the environments and population structure differ, so effect estimates do not transfer cleanly. Since the training cohorts have been overwhelmingly European-ancestry, the practical result is a tool that works best for the group already best served — an equity problem, not just a statistical one.' }),

@@ -33,7 +33,7 @@ export default {
       hint: 'play · drag to orbit · the bubble follows the enzyme',
       aspect: '21/9',
       legend: [[PAL.accent3, 'RNA Pol II'], [PAL.U, 'nascent RNA (U for T)'], [PAL.accent, 'coding strand'], ['#2b6f8f', 'template strand'], [PAL.warn, 'paused']],
-      note: 'Pol II is drawn as a transparent blob at roughly half its true size, so the DNA underneath stays visible — the real enzyme protects a ~30 bp footprint. The melted bubble is ~14 bp here against ~17 bp measured in vivo. Backbone tubes do not separate inside the bubble; only the bases do. Model clock assumes 33 nt/s (≈2 kb/min), the measured mammalian elongation rate.'
+      note: 'Pol II is drawn as a transparent blob at roughly a third of its true size, so the DNA underneath stays visible — the real enzyme protects a ~30 bp footprint. The melted bubble is ~14 bp here against ~17 bp measured in vivo. Backbone tubes do not separate inside the bubble; only the bases do. Model clock assumes 33 nt/s (≈2 kb/min), the measured mammalian elongation rate.'
     });
     w1.append(f1.root);
 
@@ -206,7 +206,7 @@ export default {
 
     const STEPS = [
       ['Core promoter', 'Naked DNA. The core promoter is just a sequence — a TATA box about 30 bp upstream, or in most human genes a looser CpG-island promoter with no TATA at all. Nothing happens until proteins arrive.'],
-      ['TFIID binds', 'TBP, the TATA-binding subunit of TFIID, inserts two phenylalanines into the minor groove and kinks the DNA by about 90°. That bend is the platform everything else is measured from.'],
+      ['TFIID binds', 'TBP, the TATA-binding subunit of TFIID, inserts two pairs of phenylalanines into the minor groove and kinks the DNA by about 90°. That bend is the platform everything else is measured from.'],
       ['Pol II loads', 'General transcription factors position Pol II with the TSS in its active-site cleft. TFIIH then melts ~11–15 bp with its ATP-dependent translocase, creating the open complex.'],
       ['Mediator + activators', 'Mediator is the adaptor: a 26-subunit complex that physically bridges distant enhancer-bound activators to the polymerase. This is the step that makes a promoter cell-type specific.'],
       ['CTD phosphorylated', 'Kinases in TFIIH and P-TEFb phosphorylate the 52 heptad repeats of the Pol II CTD. The pattern of marks along that tail is a code that recruits capping, splicing and cleavage factors in order.']
@@ -430,10 +430,10 @@ export default {
       el('p', { html: 'When you see a single-cell dataset where a gene is "expressed in 40% of cells", that is usually not two cell types — it is one promoter caught ON or OFF. Burst kinetics, not measurement dropout, set the floor on how confidently you can call a gene off in one cell. The <code>singlecell</code> chapter deals with the statistics, and <code>regulation</code> with what moves k<sub>on</sub>.' })));
 
     w3.append(el('div', { class: 'grid', style: 'margin:22px 0 6px' },
-      stat('~2 kb/min', 'elongation rate', 'Measured in mammalian cells. A 2.2 Mb gene such as DMD therefore takes most of a day to transcribe once.'),
+      stat('~2 kb/min', 'elongation rate', 'Measured in mammalian cells. A 2.2 Mb gene such as DMD therefore takes about 16 hours to transcribe once.'),
       stat('~17 bp', 'transcription bubble', 'The melted region inside Pol II, with an 8–9 bp RNA:DNA hybrid at its core.'),
       stat('52', 'CTD heptad repeats', 'YSPTSPS, repeated 52 times in humans. Their phosphorylation pattern times capping, splicing and cleavage.'),
-      stat('~75%', 'genes with paused Pol II', 'A large majority of active human promoters hold a paused polymerase — release, not recruitment, is the common control point.')));
+      stat('most', 'active promoters are paused', 'Estimates range from a third of genes in early GRO-seq to most active promoters in later PRO-seq work, depending on assay and threshold. Either way, release rather than recruitment is a common control point.')));
 
     /* ===================== 4. processing =================================== */
     const s4 = el('section', { class: 'band', style: 'padding-top:0' });

@@ -244,7 +244,7 @@ export default {
 
     w1.append(el('div', { class: 'prose' },
       el('h3', { text: 'The third base is a shock absorber' }),
-      el('p', { html: 'Collapse the cube along the third axis and most of the colour survives: for eight amino acids — Ala, Gly, Pro, Thr, Val, Ser, Leu, Arg in part — all four third-base variants mean the same thing. Overall, about 70% of possible third-position changes are <strong>synonymous</strong>: the protein is unchanged. Compare that with the second position, where almost nothing is silent. A random point mutation in coding sequence is therefore far more likely to be tolerated than naive counting suggests, and this is why <strong>dN/dS</strong> — the ratio of protein-changing to silent substitutions — works as a measure of selection. Silent sites drift; replacement sites are watched.' }),
+      el('p', { html: 'Collapse the cube along the third axis and most of the colour survives: for eight amino acids — Ala, Gly, Pro, Thr, Val, Ser, Leu, Arg in part — all four third-base variants mean the same thing. Overall, about two-thirds of possible third-position changes are <strong>synonymous</strong>: the protein is unchanged. Compare that with the second position, where almost nothing is silent. A random point mutation in coding sequence is therefore far more likely to be tolerated than naive counting suggests, and this is why <strong>dN/dS</strong> — the ratio of protein-changing to silent substitutions — works as a measure of selection. Silent sites drift; replacement sites are watched.' }),
       el('p', { html: 'The physical reason is <strong>wobble</strong>: the pairing between the third base of the codon and the first base of the tRNA anticodon is geometrically loose, and modified bases such as inosine in the anticodon can pair with U, C or A. One tRNA therefore reads several codons, so the cell needs far fewer than 61 tRNA species. You will see the consequence in <a href="#/translation">Translation</a>.' }),
       el('h3', { text: 'And the second base sorts chemistry' }),
       el('p', { html: 'Rotate the cube so the second-base axis faces you. Every codon with <span class="m">T</span> in the middle is hydrophobic (Phe, Leu, Ile, Met, Val); every codon with <span class="m">A</span> in the middle is polar or charged (Tyr, His, Gln, Asn, Lys, Asp, Glu) or a stop. That means a single-base error in the middle position tends to substitute a chemically <em>similar</em> residue — damaging, but often survivable. The code looks arranged to soften its own errors.' })));
@@ -353,12 +353,12 @@ export default {
 
     w2.append(el('div', { class: 'prose' },
       el('p', { html: 'Two explanations compete for that result, and they are not exclusive. The <strong>frozen accident</strong> view says the code was fixed very early because any change would mistranslate every protein at once — so it is whatever it happened to be. The <strong>adaptive</strong> view says early codes that buffered mutation and mistranslation outcompeted the rest. The permutation test above is the main quantitative evidence for the second: the natural assignment really is unusually gentle. A third force, <strong>expansion</strong>, explains the block structure: amino acids were probably added to a smaller code in stages, with new residues taking codons from chemically similar incumbents.' }),
-      el('p', { html: 'The code is also not quite universal. Mitochondria read TGA as tryptophan rather than stop, and AGA/AGG as stop; some ciliates read TAA and TAG as glutamine; a few organisms recode TGA as selenocysteine or TAG as pyrrolysine using a dedicated stem-loop in the mRNA. These are rare, but they matter: annotation pipelines need the right table, and a variant caller using the wrong code will mislabel a benign change as a nonsense mutation.' })));
+      el('p', { html: 'The code is also not quite universal. Mitochondria read TGA as tryptophan rather than stop, and AGA/AGG as stop; some ciliates read TAA and TAG as glutamine; and in many organisms — humans included — specific TGA codons are read as selenocysteine, or TAG as pyrrolysine in some archaea, directed by a dedicated element in the mRNA rather than by the codon alone. These are rare, but they matter: annotation pipelines need the right table, and a variant caller using the wrong code will mislabel a benign change as a nonsense mutation.' })));
 
     w2.append(el('div', { class: 'grid', style: 'margin:18px 0 6px' },
       card('61 + 3', 'sense and stop codons', 'Two amino acids have a single codon (Met, Trp); three have six (Leu, Ser, Arg).'),
-      card('~70%', 'third-base changes that are silent', 'Computed from the standard table in the figure above — it is why synonymous sites are the baseline for measuring selection.'),
-      card('1 in 3', 'random mutations in coding DNA that change nothing', 'Roughly: with uniform mutation across positions, a large fraction of coding changes are synonymous — before any filtering by selection.'),
+      card('~67%', 'third-base changes that are silent', 'Computed from the standard table in the figure above — it is why synonymous sites are the baseline for measuring selection.'),
+      card('1 in 4', 'random mutations in coding DNA that change nothing', 'Averaged over all three positions, 24% of single-base changes in the standard table are synonymous — before any filtering by selection.'),
       card('~4 ×', 'translation cost per residue', 'Each amino acid added costs about four high-energy phosphates. Codon choice also affects speed and folding — see Translation.')));
 
     /* ====================== 3 · frames and ORFs ====================== */
@@ -374,7 +374,7 @@ export default {
       title: 'Six frames, one sequence',
       hint: 'orbit · edit the sequence · try a frameshift',
       legend: [[PAL.accent, 'ATG (start)'], [PAL.accent2, 'stop codon'], ['#7aa2ff', 'open reading frame'], [PAL.warn, 'longest ORF']],
-      note: 'The sequence is synthetic — generated deterministically in this page with a planted reading frame — so the ORF structure is clean in a way real genomic DNA never is. Reverse-strand frames are drawn at the coordinate of the forward strand, the convention used by genome browsers. Minimum ORF length shown: 30 nt.'
+      note: 'The sequence is synthetic — generated deterministically in this page with a planted reading frame — so the ORF structure is clean in a way real genomic DNA never is. Reverse-strand frames are drawn at the coordinate of the forward strand, the convention used by genome browsers. ORFs shorter than the minimum length set in the controls (30 nt by default) are not drawn.'
     });
     w3.append(f3.root);
 

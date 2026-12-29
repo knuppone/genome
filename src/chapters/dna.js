@@ -24,7 +24,7 @@ export default {
     const f1 = fig({
       title: 'Build a duplex from your own sequence',
       hint: 'drag to orbit · scroll to zoom · hover a base',
-      legend: [[PAL.A, 'A'], [PAL.T, 'T'], [PAL.C, 'C'], [PAL.G, 'G'], ['#cfe6ff', 'hydrogen bonds'], ['#2ee6c2', 'backbone 5′→3′']],
+      legend: [[PAL.A, 'A'], [PAL.T, 'T'], [PAL.C, 'C'], [PAL.G, 'G'], ['#cfe6ff', 'hydrogen bonds'], ['#2ee6c2', 'backbone 5′→3′'], ['#7aa2ff', 'major groove (with Grooves on)'], ['#ff4fa3', 'minor groove']],
       note: 'Geometry is to scale for B-form DNA: 3.4 Å rise per base pair, ~10.5 bp per turn, 20 Å diameter. Sugars and phosphates are drawn as a smooth tube rather than individual atoms, and bases as single spheres sized for purine versus pyrimidine.'
     });
     w1.append(f1.root);
@@ -38,7 +38,7 @@ export default {
     const FORMS = {
       B: { twist: 34.3, rise: 1.13, radius: 3.3, note: 'B-form — the physiological state: right-handed, 10.5 bp/turn, deep major groove.' },
       A: { twist: 32.7, rise: 0.86, radius: 3.8, note: 'A-form — what DNA adopts when dehydrated, and the shape of RNA:DNA hybrids and double-stranded RNA: shorter, fatter, 11 bp/turn, with a narrow deep major groove.' },
-      Z: { twist: -24, rise: 1.24, radius: 3.0, note: 'Z-form — left-handed, 12 bp/turn, favoured by alternating purine–pyrimidine tracts (GCGCGC) under torsional stress. Found transiently behind active polymerases.' }
+      Z: { twist: -30, rise: 1.24, radius: 3.0, note: 'Z-form — left-handed, 12 bp/turn, favoured by alternating purine–pyrimidine tracts (GCGCGC) under torsional stress. Found transiently behind active polymerases.' }
     };
 
     const view = makeViewer(ctx, f1.stage, {
@@ -114,7 +114,7 @@ export default {
 
     w1.append(el('div', { class: 'prose' },
       el('h3', { text: 'The grooves are where the reading happens' }),
-      el('p', { html: 'Because the two backbones are not diametrically opposite — they sit about 140° apart around the circle — the duplex has an unequal pair of spiral channels. The <strong>major groove</strong> is ~22 Å wide and the <strong>minor groove</strong> ~12 Å. Turn on <em>Grooves</em> above and orbit: the wide face exposes the edge of each base pair, and those edges carry a distinct pattern of hydrogen-bond donors, acceptors and methyl groups for each of the four possible pairs (A–T, T–A, G–C, C–G).' }),
+      el('p', { html: 'Because the two backbones are not diametrically opposite — the two glycosidic bonds of a base pair subtend about 120° on the minor-groove side — the duplex has an unequal pair of spiral channels. The <strong>major groove</strong> is ~22 Å wide and the <strong>minor groove</strong> ~12 Å. Turn on <em>Grooves</em> above and orbit: the wide face exposes the edge of each base pair, and those edges carry a distinct pattern of hydrogen-bond donors, acceptors and methyl groups for each of the four possible pairs (A–T, T–A, G–C, C–G).' }),
       el('p', { html: 'This is the physical basis of sequence recognition. A transcription factor does not "read letters"; it presses an α-helix into the major groove and tests whether the chemical pattern there matches its own surface. That is why binding is probabilistic and fuzzy — a near-match still fits, just more weakly — and why we describe binding sites as <em>motifs</em> with per-position probabilities rather than exact strings. You will meet that idea again as the first layer of every sequence model in Track&nbsp;4.' })));
 
     /* ========================= 2. base pair chemistry ====================== */
@@ -124,7 +124,7 @@ export default {
     const f2 = fig({
       title: 'Why G–C costs more energy to open',
       hint: 'switch pairs',
-      note: 'Schematic, not to atomic scale: ring geometry is simplified, but donor/acceptor positions and bond counts are correct. Dashed lines are hydrogen bonds; purple dots mark where the pair faces the major groove.',
+      note: 'Schematic, not to atomic scale: rings are simplified polygons and individual atoms are not drawn, so only the hydrogen-bond counts and the purine/pyrimidine ring counts are meant to be read off it. Dashed lines are hydrogen bonds; purple dots mark where the pair faces the major groove.',
       aspect: '16/9'
     });
     w2.append(f2.root);
@@ -245,7 +245,7 @@ export default {
       el('h2', { text: 'The numbers worth memorising' })),
       el('div', { class: 'grid', style: 'margin:18px 0 10px' },
         card('3.4 Å', 'rise per base pair', 'Ten base pairs is almost exactly one turn and 3.4 nm of length. Multiply by your sequence length for a quick size estimate.'),
-        card('3.1 Gb', 'human haploid genome', 'About 2 m of DNA per diploid cell, in 23 chromosome pairs. The T2T-CHM13 assembly finally closed the remaining gaps in 2022.'),
+        card('3.1 Gb', 'human haploid genome', 'About 2 m of DNA per diploid cell, in 23 chromosome pairs. The T2T-CHM13 assembly closed the last gaps of a haploid genome in 2022, with chromosome Y following in 2023.'),
         card('~20 000', 'protein-coding genes', 'Only ~1.5% of the genome codes for protein. Most of the rest is regulatory, structural, repetitive or not yet understood.'),
         card('50 nm', 'persistence length', 'Below ~150 bp DNA behaves like a stiff rod; above it, like a flexible polymer. This sets the energy cost of every loop and nucleosome.')),
       el('div', { class: 'prose' },

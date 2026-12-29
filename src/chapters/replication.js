@@ -11,7 +11,7 @@ const FRAG = 10;              // bp per Okazaki fragment in the model
 
 export default {
   title: 'Copying the code',
-  lede: 'Replication is the one process that has to be both fast and almost perfect: three billion base pairs in about eight hours, with roughly one surviving error per ten billion. The gap between "almost" and "perfect" is where all genetic variation comes from.',
+  lede: 'Replication is the one process that has to be both fast and almost perfect: six billion base pairs in about eight hours, with roughly one surviving error per billion. The gap between "almost" and "perfect" is where all genetic variation comes from.',
   questions: [
     'Why is one strand built backwards?',
     'How accurate is a polymerase really?',
@@ -35,7 +35,7 @@ export default {
       title: 'A replication fork, running',
       hint: 'play · orbit · change speed',
       legend: [['#2ee6c2', 'parental DNA'], ['#7aa2ff', 'leading strand (continuous)'], ['#ff4fa3', 'lagging strand (Okazaki fragments)'], ['#ffb02e', 'helicase'], ['#c678ff', 'primase / RNA primer']],
-      note: 'Schematic: bases are beads, proteins are simple shapes, and the model runs about a million times slower than a real fork (≈50 nt/s per fork in human cells). Fragment length here is 10 bp so the pattern is visible; real eukaryotic Okazaki fragments are 100–200 nt.'
+      note: 'Schematic: bases are beads, proteins are simple shapes, and the model runs roughly ten times slower than a real fork (≈50 nt/s per fork in human cells). Fragment length here is 10 bp so the pattern is visible; real eukaryotic Okazaki fragments are 100–200 nt.'
     });
     w1.append(f1.root);
 
@@ -322,7 +322,7 @@ export default {
       title: 'Telomere attrition and the Hayflick limit',
       hint: 'drag divisions · toggle telomerase',
       aspect: '16/7',
-      note: 'Illustrative model using published typical values (≈10 kb starting length, ≈60 bp lost per division, senescence around 4–5 kb). Real telomere lengths vary widely between people, cell types and chromosome ends.'
+      note: 'Illustrative model using published typical values (≈10 kb starting length, ≈100 bp lost per division, senescence around 5 kb — which lands the limit near the 40–60 divisions Hayflick measured in human fibroblasts). Real telomere lengths vary widely between people, cell types and chromosome ends.'
     });
     w3.append(f3.root);
 
@@ -341,7 +341,7 @@ export default {
     function drawTelomere(c, w, h) {
       const pad = { l: 52, r: 18, t: 22, b: 40 };
       const W = w - pad.l - pad.r, H = h - pad.t - pad.b;
-      const start = 10000, loss = 60, floor = 4000;
+      const start = 10000, loss = 100, floor = 5000;
       const len = d => telomerase ? start : Math.max(0, start - loss * d);
       const X = d => pad.l + (d / 120) * W;
       const Y = v => pad.t + H * (1 - v / 12000);

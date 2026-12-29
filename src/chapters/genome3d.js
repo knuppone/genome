@@ -30,7 +30,7 @@ export default {
       title: 'Loop extrusion, and the contact map it produces',
       hint: 'drag to orbit · flip a CTCF motif and watch the map change',
       legend: [['#7aa2ff', 'chromatin'], [PAL.accent, 'CTCF →'], [PAL.accent2, 'CTCF ←'], ['#ffb02e', 'cohesin ring'], ['#ffffff', 'loop anchor']],
-      note: 'A toy polymer: 90 beads (~10 kb each) with bond, soft-repulsion and confinement forces, plus cohesin rings that extrude until blocked by a CTCF facing them. The contact map below is accumulated live from these 3D coordinates — it is the output of this simulation, not measured Hi-C data, but the geometry it produces is the same geometry real maps reveal.'
+      note: 'A toy polymer: 90 beads (~10 kb each) with bond, soft-repulsion and confinement forces, plus cohesin rings that extrude until blocked by a CTCF facing them. The contact map below is accumulated live from these 3D coordinates — it is the output of this simulation, not measured Hi-C data, though the features it produces — domains and corner dots — are the same kinds of features real maps show.'
     });
     w1.append(f1.root);
 
@@ -204,7 +204,7 @@ export default {
       title: 'The contact map, accumulated live',
       hint: 'squares are TADs · dots at the corners are loops',
       aspect: '2/1',
-      note: 'Left: contact frequency between every pair of beads, log-scaled, exactly as a Hi-C matrix is plotted. Right: contact probability against genomic separation, the P(s) curve — in real data it falls roughly as s⁻¹ over the megabase range, a signature of loop extrusion rather than of an equilibrium polymer.'
+      note: 'Left: raw contact counts between every pair of beads, log-scaled, in the way a Hi-C matrix is usually plotted — real maps are normalised first, this one is not. Right: contact probability against genomic separation, the P(s) curve — in real data it falls roughly as s⁻¹ to s⁻¹·⁵ over the megabase range, a signature of loop extrusion rather than of an equilibrium polymer.'
     });
     w1.append(f2.root);
     const map = canvas2d(ctx, f2.stage, (c, w, h) => {
@@ -284,8 +284,8 @@ export default {
     w2.append(el('div', { class: 'grid' },
       card('~185 kb', 'median TAD size', 'Thousands of them tile the genome, and they are largely conserved between cell types and even between species — the scaffold is more stable than the activity inside it.'),
       card('0.5–1 kb/s', 'extrusion speed', 'Measured in vitro on single DNA molecules for both cohesin and condensin. A megabase loop takes on the order of 20 minutes to make.'),
-      card('~50%', 'loops at convergent CTCF', 'The orientation bias is the strongest evidence for the extrusion model; inverting a single motif with CRISPR rewires the local map.'),
-      card('2 of 23', 'Mb-scale compartments', 'Chromosomes occupy distinct territories and barely intermingle; most long-range contacts are within a chromosome, not between them.')),
+      card('~90%', 'loops at convergent CTCF', 'Of loops with a CTCF motif at both anchors, the great majority have the two motifs pointing at each other. The orientation bias is the strongest evidence for the extrusion model; inverting a single motif with CRISPR rewires the local map.'),
+      card('46', 'chromosome territories', 'Each chromosome occupies its own region of the nucleus and they barely intermingle; most long-range contacts are within a chromosome, not between them.')),
       el('div', { class: 'prose' },
         el('h3', { text: 'When architecture breaks' }),
         el('p', { html: 'Because a TAD boundary limits which enhancers can reach which promoters, deleting one can be pathogenic without touching a single coding base. The clearest human examples are limb malformations at the <em>EPHA4</em> locus, where boundary deletions let limb enhancers activate <em>IHH</em>, <em>PAX3</em> or <em>WNT6</em>. In cancer, boundary disruption can expose oncogenes such as <em>TAL1</em> or <em>GFI1</em> to strong enhancers — "enhancer hijacking". Press <em>Delete 2</em> in the simulator above and watch the two neighbouring squares merge into one: that merged domain is exactly the condition for hijacking.' }),
@@ -296,7 +296,7 @@ export default {
       title: 'Chromosome territories and the A/B split',
       hint: 'drag to orbit · switch colouring',
       legend: [[PAL.accent, 'A compartment — active, interior'], [PAL.accent2, 'B compartment — inactive, periphery']],
-      note: 'Four model chromosomes drawn as self-avoiding random walks confined to a sphere (deterministic seed). Territory separation and the interior/periphery bias of A and B compartments are real features; the specific paths are generated, not measured.'
+      note: 'Four model chromosomes drawn as random walks confined to a sphere, each tethered to its own corner of it (deterministic seed). Territory separation and the interior/periphery bias of A and B compartments are real features; the specific paths are generated, not measured.'
     });
     w2.append(f3.root);
     let colorMode = 'territory';

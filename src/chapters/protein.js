@@ -5,9 +5,9 @@ import {
 import { loadStructure, ribbon, trace, atomSpheres, COLOR_MODES, sequenceOf, centerOf, radiusOf } from '../lib/pdb.js';
 
 const STRUCTURES = {
-  '1CRN': { name: 'Crambin', note: '46 residues from rapeseed. Small, rigid, 1.5 Å resolution — the standard test case.' },
+  '1CRN': { name: 'Crambin', note: '46 residues from Abyssinian kale (Crambe abyssinica). Small, rigid, 1.5 Å resolution — the standard test case.' },
   '1UBQ': { name: 'Ubiquitin', note: '76 residues. The β-grasp fold: a five-strand sheet wrapped round one helix. Tags proteins for destruction.' },
-  '4PTI': { name: 'BPTI', note: '58 residues, three disulfide bonds. The protein Anfinsen used to show that sequence determines structure.' },
+  '4PTI': { name: 'BPTI', note: '58 residues, three disulfide bonds. The classic model system for how disulfides form as a chain folds.' },
   '1MBN': { name: 'Myoglobin', note: '153 residues, all-α globin fold. The first protein structure ever solved (Kendrew, 1958).' },
   '2HHB': { name: 'Haemoglobin', note: 'Four chains (2α, 2β) — quaternary structure, and the classic example of allostery.' },
   '1XQ8': { name: 'α-synuclein', note: 'Intrinsically disordered in solution; this NMR model is the micelle-bound helical state. Keep in mind it is one snapshot of an ensemble.' }
@@ -152,7 +152,7 @@ export default {
     const f2 = fig({
       title: 'The core really is hydrophobic — measured, not asserted',
       hint: 'peel the surface away',
-      note: 'Burial is computed here as the number of other Cα atoms within 10 Å — a cheap proxy for solvent accessibility that tracks it closely. The scatter plot is every residue of the loaded structure; the correlation coefficient is computed live.'
+      note: 'Burial is computed here as the number of other Cα atoms within 10 Å — a cheap proxy for solvent accessibility, not a real accessible-surface calculation. The scatter plot is every residue of the loaded structure and the correlation coefficient is computed live; expect a clear trend in a globular protein like ubiquitin or myoglobin and a much weaker one in a small, disulfide-stapled protein like crambin.'
     });
     w2.append(f2.root);
 
@@ -276,7 +276,7 @@ export default {
     const f3 = fig({
       title: 'Ramachandran plot, computed from the coordinates',
       hint: 'switch structure',
-      note: 'φ and ψ are computed here from the N, Cα, C and O atoms of consecutive residues in the PDB file; glycine (no side chain, so far more permissive) is drawn separately. Shaded regions are drawn by hand as rough guides to the favoured areas, not from a statistical density.',
+      note: 'φ and ψ are computed here from the N, Cα and C atoms of consecutive residues in the PDB file; glycine (no side chain, so far more permissive) is drawn separately. Shaded regions are drawn by hand as rough guides to the favoured areas, not from a statistical density.',
       aspect: '1/1'
     });
     f3.root.style.maxWidth = '560px';
@@ -346,7 +346,7 @@ export default {
       }
       c.globalAlpha = 1;
       c.fillStyle = PAL.ink2; c.textAlign = 'left'; c.font = "500 12px 'IBM Plex Mono', monospace";
-      c.fillText(`${nPts} residues · ${(100 * (1 - nOut / Math.max(1, nPts))).toFixed(1)}% in the usual regions`, ox, oy - 12);
+      c.fillText(`${nPts} residues · ${(100 * (1 - nOut / Math.max(1, nPts))).toFixed(1)}% with φ < 0 or in the α-L region`, ox, oy - 12);
     }
     f3.root.append(el('div', { class: 'legend' },
       el('span', {}, el('i', { style: 'background:#ff4fa3' }), 'α-helix'),
@@ -362,7 +362,7 @@ export default {
       el('h2', { text: 'What a structure does and does not tell you' })),
       el('div', { class: 'grid', style: 'margin:18px 0' },
         cardel('Active sites are small', 'A handful of residues, often far apart in sequence and brought together by the fold, do the chemistry. This is why a missense variant in a "boring" part of the protein can be harmless and one 30 residues away can be lethal — and why sequence conservation alone is a crude predictor.'),
-        cardel('Shape implies partners', 'Surfaces evolved to touch other surfaces. Docking, protein–protein interface prediction and drug design all start from the structure, which is why AlphaFold-Multimer and complex prediction mattered more than single-chain accuracy.'),
+        cardel('Shape implies partners', 'Surfaces evolved to touch other surfaces. Docking, protein–protein interface prediction and drug design all start from the structure, which is why complex prediction — AlphaFold-Multimer and its successors — matters as much as single-chain accuracy.'),
         cardel('Allostery is motion', 'Haemoglobin binds oxygen cooperatively because binding at one subunit shifts the quaternary arrangement of all four. A single static structure cannot show you that — you need at least two states, or a simulation.'),
         cardel('Disorder is normal', 'Roughly a third of human proteins contain long intrinsically disordered regions. They are functional, not broken: they mediate interactions, carry post-translational modifications and drive phase separation. A predicted structure of such a region is a confident-looking lie unless its confidence score says otherwise.')),
       el('div', { class: 'callout' },

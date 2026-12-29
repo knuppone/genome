@@ -10,7 +10,7 @@ import { buildHelix } from '../lib/helix.js';
    its own scale (1 unit ≈ 3 Å) and the group is scaled to match.
 --------------------------------------------------------------------------- */
 
-const HIST = { H3: 0x7aa2ff, H4: 0x2ee6c2, H2A: 0xff4fa3, H2B: 0xffb02e };
+const HIST = { H3: 0x7aa2ff, H4: 0x5fd3a6, H2A: 0xff4fa3, H2B: 0xffb02e };
 const DNA_C = 0x2ee6c2;
 const BP_NM = 0.34;
 
@@ -131,8 +131,8 @@ export default {
 
     w1.append(el('div', { class: 'prose' },
       el('h2', { text: 'A packing problem with a reading requirement' }),
-      el('p', { html: 'A single human diploid cell contains about <strong>2 metres</strong> of DNA, distributed over 46 chromosomes, inside a nucleus roughly <strong>6 µm</strong> in diameter. The ratio is the same as stuffing 40 km of fishing line into a tennis ball. Any packing scheme would solve the volume problem; what makes chromatin interesting is the second requirement — polymerases, repair enzymes and transcription factors must still reach specific 10 bp sites, on demand, within seconds.' }),
-      el('p', { html: 'Evolution\'s answer is a nested hierarchy. Each level buys roughly an order of magnitude of compaction, and each level is <strong>locally reversible</strong>: the cell can open one patch without unpacking the chromosome. That reversibility is why packing is not just architecture but the cell\'s default regulatory layer — the subject of <em>Gene regulation</em> and <em>The epigenome</em> later in the course.' })));
+      el('p', { html: 'A single human diploid cell contains about <strong>2 metres</strong> of DNA, distributed over 46 chromosomes, inside a nucleus roughly <strong>6 µm</strong> in diameter. The ratio is the same as stuffing roughly 20 km of fishing line into a tennis ball. Any packing scheme would solve the volume problem; what makes chromatin interesting is the second requirement — polymerases, repair enzymes and transcription factors must still reach specific 10 bp sites, on demand, within seconds.' }),
+      el('p', { html: 'Evolution\'s answer is a nested hierarchy. The levels buy very different amounts — the nucleosome only about sixfold, loop and mitotic folding three orders of magnitude between them — but each level is <strong>locally reversible</strong>: the cell can open one patch without unpacking the chromosome. That reversibility is why packing is not just architecture but the cell\'s default regulatory layer — the subject of <em>Gene regulation</em> and <em>The epigenome</em> later in the course.' })));
 
     /* --- figure 1: the scale ladder --- */
     const LEVELS = [
@@ -166,7 +166,7 @@ export default {
     const f1 = fig({
       title: 'The compaction ladder',
       hint: 'pick a level · drag to orbit',
-      legend: [['#2ee6c2', 'DNA / chromatin fibre'], ['#7aa2ff', 'H3'], ['#2ee6c2', 'H4'], ['#ff4fa3', 'H2A'], ['#ffb02e', 'H2B'], ['#c678ff', 'cohesin / H1']],
+      legend: [['#2ee6c2', 'DNA / chromatin fibre'], ['#7aa2ff', 'H3'], ['#5fd3a6', 'H4'], ['#ff4fa3', 'H2A'], ['#ffb02e', 'H2B'], ['#c678ff', 'cohesin / H1']],
       note: 'Each level is drawn at its own scale — the readout gives the real dimensions. Nucleosome geometry follows the crystal structure (147 bp, 1.65 turns, 11 nm particle); the loop and mitotic levels are schematic renderings of models from Hi-C and imaging, not measured coordinates.'
     });
     w1.append(f1.root);

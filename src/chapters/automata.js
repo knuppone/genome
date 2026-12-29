@@ -190,10 +190,10 @@ export default {
     [13, 2], [13, 8], [14, 5], [15, 3], [15, 7], [16, 4], [16, 5], [16, 6], [17, 5], [20, 2], [20, 3],
     [20, 4], [21, 2], [21, 3], [21, 4], [22, 1], [22, 5], [24, 0], [24, 1], [24, 5], [24, 6],
     [34, 2], [34, 3], [35, 2], [35, 3]];
-    const ZOO = [[2, 2], [3, 2], [2, 3], [3, 3],       // block
-    [8, 2], [9, 3], [10, 3], [8, 4], [9, 4],           // small still life
-    [16, 2], [16, 3], [16, 4],                          // blinker
-    [22, 2], [23, 2], [22, 3], [23, 3], [24, 4], [25, 4], [24, 5], [25, 5]]; // toad-ish pair
+    const ZOO = [[2, 2], [3, 2], [2, 3], [3, 3],       // block (still life)
+    [9, 2], [10, 2], [8, 3], [11, 3], [9, 4], [11, 4], [10, 5],   // loaf (still life)
+    [16, 2], [16, 3], [16, 4],                          // blinker (period 2)
+    [22, 2], [23, 2], [22, 3], [23, 3], [24, 4], [25, 4], [24, 5], [25, 5]]; // beacon (period 2)
     function setPattern(kind) {
       life = new Uint8Array(N * N); age = new Uint8Array(N * N); lifeGen = 0;
       const put = (list, ox, oy) => list.forEach(([x, y]) => {
@@ -296,7 +296,7 @@ export default {
       title: 'Gray–Scott reaction–diffusion',
       hint: 'drag on the canvas to seed · move feed and kill',
       aspect: '16/9',
-      note: 'A 170×170 lattice integrated in your browser (Du=0.16, Dv=0.08, dt=1, 8 steps per frame). Colour shows the concentration of the inhibitor species. Presets are the standard parameter regimes; between them the behaviour changes continuously.'
+      note: 'A 170×170 periodic lattice integrated in your browser (Du=0.16, Dv=0.08, dt=1, 8 steps per frame). Colour shows the concentration of V, the autocatalytic species that consumes the fed substrate U. Presets are the commonly quoted parameter regimes; between them the behaviour changes continuously.'
     });
     w3.append(f3.root);
 
@@ -458,7 +458,7 @@ export default {
       c.fillText('morphogen concentration', 30, 16);
       c.fillText('cell fate along the axis', 30, fy + fh + 16);
       const breaks = fate.reduce((s, f, i) => s + (i && f !== fate[i - 1] ? 1 : 0), 0);
-      out4.set(`boundaries in the field: ${breaks}\n(two clean stripes means 2)`);
+      out4.set(`boundaries in the field: ${breaks}\n(three clean stripes means 2)`);
     });
     const out4 = readout();
     f4.stage.append(el('div', { class: 'overlay', style: 'inset:10px 10px auto auto' }, out4));

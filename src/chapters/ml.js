@@ -291,7 +291,7 @@ export default {
         <tbody>
           <tr><td>1</td><td>1</td><td>3 bp</td><td>a codon</td></tr>
           <tr><td>3</td><td>4</td><td>15 bp</td><td>a transcription-factor motif</td></tr>
-          <tr><td>6</td><td>32</td><td>127 bp</td><td>a nucleosome footprint</td></tr>
+          <tr><td>6</td><td>32</td><td>127 bp</td><td>most of a nucleosome's 147 bp footprint</td></tr>
           <tr><td>9</td><td>256</td><td>1 kb</td><td>a core promoter and its proximal sites</td></tr>
           <tr><td>12</td><td>2048</td><td>8 kb</td><td>a small gene</td></tr>
           <tr><td>16</td><td>32768</td><td>131 kb</td><td>a TAD with its enhancers</td></tr>

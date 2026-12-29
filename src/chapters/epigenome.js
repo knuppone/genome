@@ -30,7 +30,7 @@ const STATES = {
     meth: i => inReg(i, 'promA') || inReg(i, 'promB') ? 0 : inReg(i, 'bodyA') ? 0.8 : inReg(i, 'het') ? 0.95 : 0.7,
     open: i => inReg(i, 'promA') || inReg(i, 'enh'),
     genes: { A: 'on', B: 'poised (bivalent)' },
-    note: 'Developmental promoters are held bivalent — H3K4me3 and H3K27me3 together — unmethylated and ready to resolve either way.'
+    note: 'Developmental promoters are held bivalent — H3K4me3 and H3K27me3 together — unmethylated and ready to resolve either way. Each nucleosome here can only be drawn with one mark, so gene B shows just the H3K27me3 half of that pair.'
   },
   neuron: {
     label: 'Neuron',
@@ -89,7 +89,7 @@ export default {
       hint: 'drag to orbit · hover a nucleosome · switch cell state',
       legend: Object.entries(MARK).filter(([k]) => k !== 'none').map(([k, v]) => ['#' + v.c.toString(16).padStart(6, '0'), v.t.split(' — ')[0]])
         .concat([['#ffffff', 'methylated CpG'], ['#3a4854', 'unmethylated CpG']]),
-      note: 'A model locus of 40 nucleosomes with two genes and one enhancer. The three cell states are illustrative composites built from the standard mark-to-function mapping above, not measured ChIP-seq data from any particular experiment.'
+      note: 'A model locus of 40 nucleosomes with two genes and one enhancer. The three cell states are illustrative composites built from the standard mark-to-function mapping above, not measured ChIP-seq data from any particular experiment. Each lollipop stands for the local CpG methylation level, drawn pale once that level is above 50%; hover for the underlying number.'
     });
     w1.append(f1.root);
 
@@ -352,7 +352,7 @@ export default {
     }));
 
     w3.append(el('div', { class: 'prose' },
-      el('p', { html: 'Two honest caveats close the chapter. First, <strong>reprogramming</strong>: the methylation landscape is almost entirely erased and rewritten twice — in primordial germ cells and again after fertilisation — which is precisely why most acquired marks are <em>not</em> passed to your children. Imprinted loci, a few hundred genes where the paternal and maternal copies are marked differently, are the famous exception that escapes erasure. Second, <strong>transgenerational epigenetic inheritance</strong> in humans is not established. In plants and in <em>C. elegans</em> it is real and well documented; in mammals the clean examples are imprinting and a handful of metastable alleles in mice. Popular claims that your grandparents\' diet rewired your epigenome run far ahead of the evidence.' })),
+      el('p', { html: 'Two honest caveats close the chapter. First, <strong>reprogramming</strong>: the methylation landscape is almost entirely erased and rewritten twice — in primordial germ cells and again after fertilisation — which is precisely why most acquired marks are <em>not</em> passed to your children. Imprinted loci — on the order of a hundred or so human genes where the paternal and maternal copies are marked differently — are the famous exception that escapes erasure. Second, <strong>transgenerational epigenetic inheritance</strong> in humans is not established. In plants and in <em>C. elegans</em> it is real and well documented; in mammals the clean examples are imprinting and a handful of metastable alleles in mice. Popular claims that your grandparents\' diet rewired your epigenome run far ahead of the evidence.' })),
       el('div', { class: 'callout warn' },
         el('h4', { text: 'A measurement caveat worth carrying forward' }),
         el('p', { html: 'Bisulfite sequencing cannot distinguish 5-methylcytosine from 5-hydroxymethylcytosine, an oxidation intermediate that is abundant in brain and in stem cells and that may mean the opposite thing functionally. Much published "methylation" is really the sum of the two. When a model is trained on such data — see <em>AlphaGenome</em> — it inherits that ambiguity.' })));

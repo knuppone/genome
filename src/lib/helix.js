@@ -121,7 +121,8 @@ export function buildHelix(THREE, seq, opts = {}) {
 }
 
 /* grooves: two ribbons that make the major/minor groove legible */
-export function grooveRibbons(THREE, n, o = B_DNA) {
+export function grooveRibbons(THREE, n, opts = {}) {
+  const o = { ...B_DNA, ...opts };
   const group = new THREE.Group();
   const make = (offset, color) => {
     const pts = [];
@@ -131,7 +132,7 @@ export function grooveRibbons(THREE, n, o = B_DNA) {
     }
     const curve = new THREE.CatmullRomCurve3(pts);
     const m = new THREE.Mesh(new THREE.TubeGeometry(curve, n * 6, 0.9, 8, false),
-      mat(color, { transparent: true, opacity: 0.12, rough: 0.9 }));
+      mat(color, { transparent: true, opacity: 0.22, rough: 0.9 }));
     return m;
   };
   group.add(make(o.minorOffset / 2 + 180, 0x7aa2ff)); // wide face = major groove

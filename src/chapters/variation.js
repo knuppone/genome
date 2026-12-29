@@ -12,24 +12,24 @@ const CDS = (() => {
   for (let i = 0; i < 58; i++) s += NON_STOP[Math.floor(r() * NON_STOP.length)];
   return s + 'TAA';                                   // 60 codons, 180 nt
 })();
-const EXONS = [[0, 60], [60, 117], [117, 180]];        // CDS coordinates of each exon
+const EXONS = [[0, 45], [45, 102], [102, 146], [146, 180]];   // CDS coordinates of each exon
 const EX_LEN = EXONS.map(([a, b]) => b - a);
 const WT_PROT = translate(CDS).replace(/\*.*$/, '');
 
 /* variants, positioned in CDS coordinates unless kind says otherwise */
 const VARIANTS = [
   { id: 'c.24C>T', pos: 23, alt: 'T', kind: 'sub' },
-  { id: 'c.47G>A', pos: 46, alt: 'A', kind: 'sub' },
-  { id: 'c.58A>T', pos: 57, alt: 'T', kind: 'sub' },
-  { id: 'c.88C>T', pos: 87, alt: 'T', kind: 'sub' },
-  { id: 'c.103G>T', pos: 102, alt: 'T', kind: 'sub' },
+  { id: 'c.46G>T', pos: 45, alt: 'T', kind: 'sub' },
+  { id: 'c.58T>G', pos: 57, alt: 'G', kind: 'sub' },
+  { id: 'c.88T>C', pos: 87, alt: 'C', kind: 'sub' },
+  { id: 'c.103C>T', pos: 102, alt: 'T', kind: 'sub' },
+  { id: 'c.112C>T', pos: 111, alt: 'T', kind: 'sub' },
   { id: 'c.122T>A', pos: 121, alt: 'A', kind: 'sub' },
   { id: 'c.140G>C', pos: 139, alt: 'C', kind: 'sub' },
-  { id: 'c.161A>G', pos: 160, alt: 'G', kind: 'sub' },
-  { id: 'c.75dupG', pos: 74, kind: 'ins' },
+  { id: 'c.75dupC', pos: 74, kind: 'ins' },
   { id: 'c.131delA', pos: 130, kind: 'del' },
-  { id: 'c.60+1G>A', pos: 59, kind: 'splice', exon: 1 },
-  { id: 'c.117+1G>T', pos: 116, kind: 'splice', exon: 2 },
+  { id: 'c.102+1G>T', pos: 101, kind: 'splice', exon: 1 },
+  { id: 'c.146+1G>A', pos: 145, kind: 'splice', exon: 2 },
   { id: 'promoter -112C>T', pos: -112, kind: 'reg' },
   { id: 'enhancer, 42 kb upstream', pos: -42000, kind: 'reg' }
 ];
@@ -115,17 +115,17 @@ export default {
         barRow('SNVs', 4600000, 4600000, '≈ 4.6 million'),
         barRow('Short indels (<50 bp)', 700000, 4600000, '≈ 700 000'),
         barRow('Mobile element insertions', 2500, 4600000, '≈ 2 500'),
-        barRow('Deletions / duplications >50 bp', 25000, 4600000, '≈ 25 000'),
-        barRow('Inversions', 300, 4600000, '≈ 300'),
+        barRow('Deletions / duplications >50 bp', 12000, 4600000, '≈ 12 000'),
+        barRow('Inversions', 100, 4600000, '≈ 100'),
         barRow('De novo mutations (per child)', 70, 4600000, '≈ 70')),
-      el('p', { class: 'fig-note', style: 'padding:0;margin:-6px 0 0', html: 'Typical per-genome counts from large short-read and long-read surveys (1000 Genomes, gnomAD-SV and long-read callsets). Bars are on one linear scale, so the small classes are deliberately almost invisible — that is the point: rare classes are rare in number but large in impact per event.' }));
+      el('p', { class: 'fig-note', style: 'padding:0;margin:-6px 0 0', html: 'Order-of-magnitude per-genome counts from large short-read and long-read surveys (1000 Genomes, gnomAD-SV and long-read callsets). The structural-variant rows are the least settled: counts rose several-fold when long reads replaced short ones, and inversions in particular remain hard to detect. Bars are on one linear scale, so the small classes are deliberately almost invisible — that is the point: rare classes are rare in number but large in impact per event.' }));
 
     /* ===================== 2. variant inspector (3D) ===================== */
     const f1 = fig({
       title: 'A model gene, and what each variant does to it',
       hint: 'click a variant marker · filter by class',
       legend: Object.entries(KIND_COLOR).map(([k, c]) => ['#' + c.toString(16).padStart(6, '0'), k]),
-      note: 'The gene is a model: a real 180 nt coding sequence in three exons, drawn with introns compressed. Every consequence shown is computed from that sequence by the page — translation, frameshifts, premature stops and the nonsense-mediated decay rule (a stop more than ~55 nt before the last exon junction). Positions are made up; the logic is the logic a variant annotator uses.'
+      note: 'The gene is a model: a synthetic but fully translatable 180 nt coding sequence in four exons, drawn with introns compressed. Every consequence shown is computed from that sequence by the page — translation, frameshifts, premature stops and the nonsense-mediated decay rule (a stop more than ~55 nt before the last exon junction). The variants are invented, and exon skipping is assumed rather than predicted; the rest of the logic is the logic a variant annotator uses.'
     });
     w1.append(f1.root);
 
@@ -378,15 +378,15 @@ export default {
       title: 'The allele-frequency / effect-size plane',
       hint: 'switch study design to see what it can detect',
       aspect: '16/9',
-      note: 'Axes and the detectability contour are schematic, following the standard depiction of study power; the named examples are real variant classes, placed approximately. Power depends on sample size, which is why the GWAS region has expanded downward over two decades.'
+      note: 'Axes and the detectability contour are schematic, following the standard depiction of study power; the named examples are real variant classes, placed approximately. The vertical axis mixes odds ratios with standardised effects, so heights are indicative only, and allele frequencies differ between populations — ΔF508, plotted here at its global frequency, is several times commoner in European-ancestry samples. Power depends on sample size, which is why the GWAS region has expanded downward over two decades.'
     });
     w3.append(f3.root);
     let design = 'gwas';
     const POINTS = [
-      { x: -4.4, y: 1.4, t: 'CFTR ΔF508 (cystic fibrosis)' },
+      { x: -2.4, y: 1.4, t: 'CFTR ΔF508 (cystic fibrosis)' },
       { x: -4.8, y: 2.1, t: 'BRCA1 frameshift' },
-      { x: -3.6, y: 1.1, t: 'Huntington repeat expansion' },
-      { x: -2.6, y: 0.62, t: 'APOE ε4 (Alzheimer risk)' },
+      { x: -4.2, y: 1.1, t: 'Huntington repeat expansion' },
+      { x: -0.85, y: 3, t: 'APOE ε4 (Alzheimer risk)' },
       { x: -1.1, y: 0.22, t: 'TCF7L2 (type 2 diabetes)' },
       { x: -0.9, y: 0.1, t: 'height-associated SNP' },
       { x: -0.5, y: 0.06, t: 'typical GWAS hit' },
@@ -449,7 +449,7 @@ export default {
       el('p', { html: 'The uncomfortable fact is how many land in the middle. Most missense variants ever observed are <strong>VUS</strong> — not enough evidence either way. That is the practical motivation behind both deep mutational scanning (measure every possible variant of a gene in an assay) and structure- and sequence-based predictors. When you read the AlphaFold and AlphaGenome chapters, this is the problem they are aimed at: converting "we have never seen this change before" into a calibrated estimate.' })),
       el('div', { class: 'callout warn' },
         el('h4', { text: 'Reference bias' }),
-        el('p', { html: 'Everything above is phrased as "differs from the reference" — but the reference is one mostly-European-ancestry composite, now being replaced by a <strong>pangenome</strong> of many assemblies. Variants absent from the reference are systematically harder to detect, which has made some populations look less variable than they are. The measurement shapes the catalogue.' })));
+        el('p', { html: 'Everything above is phrased as "differs from the reference" — but the reference is a mosaic stitched from a small number of donors, with most of it from a single individual, and it represents the diversity of human populations very unevenly. It is now being supplemented by a <strong>pangenome</strong> of many assemblies. Variants absent from the reference are systematically harder to detect, which has made some populations look less variable than they are. The measurement shapes the catalogue.' })));
 
     /* ===================== quiz ===================== */
     const s4 = el('section', { class: 'band', style: 'padding-top:0' });
@@ -470,7 +470,7 @@ export default {
         q: 'A healthy 70-year-old\'s blood shows a TET2 mutation in 8% of cells. What is this?',
         options: ['A germline variant inherited from a parent', 'A sequencing error', 'A somatic clonal expansion — clonal haematopoiesis', 'Evidence of leukaemia'],
         answer: 2,
-        why: 'Clonal haematopoiesis of indeterminate potential: a somatic driver in a blood stem cell whose descendants have expanded. It is common with age, is not leukaemia, but does raise the risk of later blood cancer and, interestingly, of cardiovascular disease. A germline variant would be present in ~50% or 100% of cells, which is how allele fraction distinguishes the two.'
+        why: 'Clonal haematopoiesis of indeterminate potential: a somatic driver in a blood stem cell whose descendants have expanded. It is common with age, is not leukaemia, but does raise the risk of later blood cancer and, interestingly, of cardiovascular disease. A germline variant would be in every cell — at about 50% of sequencing reads if heterozygous — which is how allele fraction distinguishes the two.'
       }
     ])));
 

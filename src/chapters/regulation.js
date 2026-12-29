@@ -23,7 +23,7 @@ function pwmFromConsensus(cons) {
 const MOTIFS = {
   GATA: { label: 'GATA factor — WGATAR', cons: 'WGATAR', about: 'Blood and heart lineage factors. Short and degenerate, so it matches by chance constantly.' },
   TATA: { label: 'TATA box — TATAWAWR', cons: 'TATAWAWR', about: 'A core-promoter element bound by TBP; present at only a minority of human promoters.' },
-  CTCF: { label: 'CTCF core — CCGCGNGGNGGCAG', cons: 'CCRCCMYCTRGTGG', about: 'Long and information-rich, which is why CTCF sites are the most predictable in the genome. You meet CTCF again in 3D genome.' },
+  CTCF: { label: 'CTCF core — CCGCGNGGNGGCAG', cons: 'CCGCGNGGNGGCAG', about: 'Long and information-rich, which is why CTCF sites are among the most predictable in the genome. You meet CTCF again in 3D genome.' },
   CREB: { label: 'CREB — TGACGTCA', cons: 'TGACGTCA', about: 'A palindromic cAMP-response element: the same site reads identically on both strands.' }
 };
 for (const m of Object.values(MOTIFS)) m.pwm = pwmFromConsensus(m.cons);
@@ -260,7 +260,7 @@ export default {
       });
       const total = pwm.reduce((s, col) => s + Math.max(0, infoContent(col)), 0);
       c.fillStyle = PAL.ink2; c.textAlign = 'left'; c.font = "500 12px 'IBM Plex Mono', monospace";
-      c.fillText(`${pwm.length} bp · ${total.toFixed(1)} bits total · expected once per ${Math.round(Math.pow(2, total)).toLocaleString()} bp by chance`, pad, 26 + logoH + 34);
+      c.fillText(`${pwm.length} bp · ${total.toFixed(1)} bits total · roughly once per ${Math.round(Math.pow(2, total)).toLocaleString()} bp by chance`, pad, 26 + logoH + 34);
 
       // scan track
       const trackY = 26 + logoH + 58, trackH = Math.max(28, h - trackY - 34);
@@ -316,7 +316,7 @@ export default {
       title: 'Three enhancers, one promoter',
       hint: 'raise a factor and watch the contact form',
       legend: [['#7aa2ff', 'chromatin'], [PAL.accent, 'promoter'], [PAL.warn, 'enhancer 1'], [PAL.accent2, 'enhancer 2'], ['#c678ff', 'enhancer 3'], ['#ffffff', 'RNA']],
-      note: 'A toy polymer: 48 beads with spring and repulsion forces, plus an attraction between an engaged enhancer and the promoter. Output rate is proportional to the number of enhancers currently in contact, with Poisson bursting. Illustrative dynamics, not a fit to measured data.'
+      note: 'A toy polymer: 48 beads linked by springs, with weak confinement and thermal jitter, plus an attraction between an engaged enhancer and the promoter. Output rate is proportional to the number of enhancers currently in contact, and transcripts are released in bursts of three. Illustrative dynamics, not a fit to measured data.'
     });
     w3.append(f3.root);
 
@@ -499,9 +499,9 @@ export default {
 
     w4.append(el('div', { class: 'grid', style: 'margin:22px 0 8px' },
       card('~1 600', 'human transcription factors', 'Roughly 8% of all human genes code for a sequence-specific DNA-binding factor. Combinations, not individual factors, specify cell types.'),
-      card('~1 Mb', 'longest known enhancer reach', 'Limb enhancers of SHH act from about a megabase away, across other genes. Distance along the sequence says little about what regulates what.'),
-      card('6–20 bits', 'typical motif information', 'Short motifs are everywhere by chance; CTCF-like long motifs are nearly unique. Information content predicts how much extra evidence you need.'),
-      card('minutes', 'TF residence time scale', 'Most factors sit on DNA for seconds, not hours. Regulation is a steady-state of rapid binding and unbinding, not a permanent switch.')),
+      card('~1 Mb', 'classic long-range enhancer', 'The ZRS limb enhancer of SHH acts from about a megabase away, across other genes. Distance along the sequence says little about what regulates what.'),
+      card('6–20 bits', 'typical motif information', 'Short motifs are everywhere by chance; long CTCF-like motifs are far rarer, though still present thousands of times. Information content predicts how much extra evidence you need.'),
+      card('seconds', 'TF residence time scale', 'Most factors sit on DNA for seconds, not hours. Regulation is a steady-state of rapid binding and unbinding, not a permanent switch.')),
       el('div', { class: 'callout' },
         el('h4', { text: 'What this means for models' }),
         el('p', { html: 'If motif matching were sufficient, gene regulation would have been solved in the 1990s with a scanner and a threshold. It was not, because the signal lives in combinations, accessibility and distance-weighted context. That is precisely the gap deep models fill: a convolutional or attention-based network can learn that a GATA site matters <em>only</em> when flanked by a TAL1 site in open chromatin within so many kilobases of a promoter. Keep this in mind in <em>Learning from sequence</em> and <em>AlphaGenome</em>.' })));

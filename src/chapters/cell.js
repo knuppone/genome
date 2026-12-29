@@ -26,7 +26,7 @@ export default {
         ['#7aa2ff', 'nucleus'], [PAL.accent2, 'nucleolus'], [PAL.warn, 'endoplasmic reticulum'],
         ['#c678ff', 'Golgi'], [PAL.accent, 'mitochondria'], ['#e8eef4', 'ribosomes / vesicles']
       ],
-      note: 'Compartment sizes are roughly to scale for a ~15 µm animal cell with a ~6 µm nucleus and ~1 µm mitochondria. Ribosomes are drawn perhaps thirty times too large — at true scale (25–30 nm) they would be invisible, and there would be a few million of them. The cell is cut open so you can see inside.'
+      note: 'Compartment sizes are roughly to scale for a ~15 µm animal cell with a ~6 µm nucleus and ~1 µm mitochondria. Ribosomes are drawn about six times too large — at true scale (25–30 nm) they would be barely visible, and there would be a few million of them. The cell is cut open so you can see inside.'
     });
     w1.append(f1.root);
 
@@ -65,7 +65,7 @@ export default {
         const nuc = new THREE.Mesh(new THREE.SphereGeometry(5.4, 40, 28),
           new THREE.MeshStandardMaterial({ color: 0x7aa2ff, roughness: 0.5, transparent: true, opacity: 0.22, depthWrite: false }));
         nuc.position.set(-3.2, 0.6, 0);
-        nuc.userData.info = 'Nucleus — about 6 µm across\n2 m of DNA in 46 chromosomes\ntranscription, splicing, and nothing else';
+        nuc.userData.info = 'Nucleus — about 6 µm across\n2 m of DNA in 46 chromosomes\ntranscription, splicing, replication and repair\nhappen here — translation does not';
         api.scene.add(nuc); pickables.push(nuc);
         const nucleolus = new THREE.Mesh(new THREE.SphereGeometry(1.7, 24, 18), mat(PAL.accent2, { rough: 0.45, transparent: true, opacity: 0.75 }));
         nucleolus.position.set(-4.4, -0.6, 0.8);
@@ -302,13 +302,13 @@ export default {
     w3.append(el('div', { class: 'prose' },
       el('h2', { text: 'The clock that turns damage into inheritance' }),
       el('p', { html: 'A dividing human cell runs a roughly 24-hour cycle: <strong>G1</strong> (grow, decide), <strong>S</strong> (replicate the genome), <strong>G2</strong> (check and prepare), <strong>M</strong> (segregate and divide). Most cells in your body are not in it at all — they sit in <strong>G0</strong>, quiescent, sometimes for decades. Entry is a commitment: past the restriction point in late G1, the cell will divide whether or not the growth signal continues.' }),
-      el('p', { html: 'The checkpoints are where genome stability is enforced. The G1/S checkpoint — p53, p21, Rb — stops a cell with damaged DNA from copying it. The intra-S and G2/M checkpoints halt replication and mitosis while damage is repaired. The spindle assembly checkpoint holds anaphase until every chromosome is correctly attached. A lesion repaired before S is erased; the same lesion copied during S becomes a permanent mutation in both daughter cells. That is the moment a chemical accident becomes heritable information — the raw material for <a href="#/variation">Variation</a> and for cancer.' })));
+      el('p', { html: 'The checkpoints are where genome stability is enforced. The G1/S checkpoint — p53, p21, Rb — stops a cell with damaged DNA from copying it. The intra-S and G2/M checkpoints halt replication and mitosis while damage is repaired. The spindle assembly checkpoint holds anaphase until every chromosome is correctly attached. A lesion repaired before S is erased; the same lesion copied during S becomes a permanent mutation in the daughter that inherits the miscopied strand. That is the moment a chemical accident becomes heritable information — the raw material for <a href="#/variation">Variation</a> and for cancer.' })));
 
     const f3 = fig({
       title: 'One turn of the cycle',
       hint: 'orbit · damage the DNA · break a checkpoint',
       legend: [['#7aa2ff', 'G1'], [PAL.accent, 'S'], [PAL.warn, 'G2'], [PAL.accent2, 'M'], ['#e8eef4', 'checkpoint']],
-      note: 'Phase lengths are the textbook values for a fast-cycling human cell (about 11 h G1, 8 h S, 4 h G2, 1 h M); the slider stretches the whole cycle and keeps those proportions. The damage model is deliberately crude: damage accrues at a rate you set, checkpoints clear it while the cell waits, and anything still present when S finishes is counted as fixed into both daughters.'
+      note: 'Phase lengths are the textbook values for a fast-cycling human cell (about 11 h G1, 8 h S, 4 h G2, 1 h M); the slider stretches the whole cycle and keeps those proportions. The damage model is deliberately crude: damage accrues at a rate you set, checkpoints clear it while the cell waits, and anything still present when S finishes is counted as fixed into the lineage.'
     });
     w3.append(f3.root);
 
@@ -424,9 +424,9 @@ export default {
       },
       {
         q: 'Why does DNA damage become a heritable mutation specifically around S phase?',
-        options: ['Because repair enzymes are absent in S phase', 'Because replicating a damaged template writes the error into both daughter strands, after which it is indistinguishable from the original sequence', 'Because chromosomes are condensed in S phase', 'Because mitochondria divide then'],
+        options: ['Because repair enzymes are absent in S phase', 'Because replicating a damaged template writes the error into a new strand, after which it is indistinguishable from the original sequence', 'Because chromosomes are condensed in S phase', 'Because mitochondria divide then'],
         answer: 1,
-        why: 'Before replication, the lesion is a chemical anomaly and the complementary strand still carries the correct information, so repair can restore it. Once copied, both duplexes are internally consistent and no repair pathway can tell which was right. This is why the G1/S checkpoint — and p53 — matter so much.'
+        why: 'Before replication, the lesion is a chemical anomaly and the complementary strand still carries the correct information, so repair can restore it. Once it has been copied, the new duplex reads as an ordinary base pair and no repair pathway can tell that it was ever wrong. This is why the G1/S checkpoint — and p53 — matter so much.'
       }
     ])));
 
